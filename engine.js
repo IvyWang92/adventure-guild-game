@@ -55,6 +55,15 @@ window.GuildEngine = (function () {
     return Math.max(g.dailyVisitorMinCap, cap);
   }
 
+  // 計算當日布告欄名片出現上限（與主動登門上限一致，依名聲步長增減）
+  function getBoardCap(fame) {
+    const g = getConfig().global;
+    const base = g.boardDailyMaxBase ?? g.dailyVisitorMaxBase;
+    const steps = Math.floor(fame / g.visitorFameStep);
+    const cap = base + steps * g.visitorFameBonusPerStep;
+    return Math.max(g.dailyVisitorMinCap, cap);
+  }
+
   // 計算布告欄聯絡費（基礎10G，每高一級 *2）
   function getContactFee(rankLetter) {
     const g = getConfig().global;
@@ -62,15 +71,21 @@ window.GuildEngine = (function () {
     return Math.round(g.boardBaseContactFee * Math.pow(g.boardFeeMultiplierPerRank, meta.numericLevel - 1));
   }
 
-  // 依權重隨機生成一位冒險者
-  function generateAdventurer(forcedRank = null, forcedSpecialty = null) {
+  // 取得當前城鎮等級允許出現的冒險者等級池（minTownLevel >= 當前城鎮等級）
+  function getEligibleRanksForCurrentTown() {
+    const currentTown = state ? state.towns[state.currentTownId] : getConfig().towns[0];
+    const townLevel = currentTown ? currentTown.level : 6;
     const ranks = getConfig().adventurerRanks.filter(r => r.combatMin !== null && r.combatMin !== "");
+    const eligible = ranks.filter(r => (r.minTownLevel ?? 6) >= townLevel);
+    return eligible.length > 0 ? eligible : [ranks[0]];
+  }
+
+  // 依權重與當前城鎮等級隨機生成一位冒險者
+  function generateAdventurer(forcedRank = null, forcedSpecialty = null) {
     let chosenRank = forcedRank ? getRankMeta(forcedRank) : null;
 
     if (!chosenRank) {
-      // 根據工會等級與名聲略微過濾過高階的隨機散客，避免前期全是S級
-      const maxAllowedNumeric = Math.min(7, (state ? state.guildLevel : 1) + 2);
-      const pool = ranks.filter(r => r.numericLevel <= maxAllowedNumeric);
+      const pool = getEligibleRanksForCurrentTown();
       const totalWeight = pool.reduce((sum, r) => sum + r.weight, 0);
       let roll = Math.random() * totalWeight;
       for (const r of pool) {
@@ -105,7 +120,7 @@ window.GuildEngine = (function () {
     };
   }
 
-  // 生成每日登門冒險者
+  // 生成每日登門冒險者（等級依城鎮等級限制）
   function generateDailyVisitors() {
     const g = getConfig().global;
     const cap = getVisitorCap(state.fame);
@@ -118,17 +133,13 @@ window.GuildEngine = (function () {
     return list;
   }
 
-  // 生成布告欄名片清單
+  // 生成布告欄名片清單（出現上限與主動登門上限一致，且等級依城鎮等級限制）
   function generateBoardPool() {
-    const ranks = getConfig().adventurerRanks;
+    const count = getBoardCap(state.fame);
     const list = [];
-    ranks.forEach(r => {
-      // 每個等級在布告欄放 2 張名片
-      for (let i = 0; i < 2; i++) {
-        const spec = r.specialties[i % r.specialties.length];
-        list.push(generateAdventurer(r.rank, spec));
-      }
-    });
+    for (let i = 0; i < count; i++) {
+      list.push(generateAdventurer());
+    }
     return list;
   }
 
@@ -310,7 +321,7 @@ window.GuildEngine = (function () {
     return { ok: true, adv };
   }
 
-  // 刷新布告欄
+  // 手動刷新布告欄
   function refreshBoardPool() {
     const cost = 20;
     if (state.gold < cost) return { ok: false, msg: "資金不足（需要 20 G）。" };
@@ -503,11 +514,12 @@ window.GuildEngine = (function () {
       addLog(debtMsg, "info");
     }
 
-    // 4. 推進至隔日並刷新每日委託與登門客
+    // 4. 推進至隔日並刷新每日委託、登門客與布告欄
     const settledDay = state.day;
     state.day += 1;
     state.recruitedToday = [];
     state.visitors = generateDailyVisitors();
+    state.boardPool = generateBoardPool();
     state.dailyQuests = generateDailyQuests();
 
     const justWon = checkVictory();
@@ -542,6 +554,7 @@ window.GuildEngine = (function () {
     getGuildLevelMeta,
     getTownMeta,
     getVisitorCap,
+    getBoardCap,
     getContactFee,
     getAvailableAdventurers,
     calculateSuccessRate,
