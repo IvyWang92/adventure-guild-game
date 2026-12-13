@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>冒險工會會長｜文字經營模擬</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- 開局工會登記證彈窗 -->
+  <div id="start-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-badge">王國冒險者總會・設立登記證</div>
+      <h2>創立你的冒險工會</h2>
+      <p class="modal-desc">
+        你接手了位於「不知名的小漁村」的一間破舊工會，背負著 <strong>10,000 G</strong> 的沉重債務。
+        為你的工會命名，招攬冒險者、承接委託、償還債務，並超越世界第一的「<span data-bind="rivalName">皇家聖輝冒險團</span>」！
+      </p>
+      <label class="input-label" for="guild-name-input">請輸入工會名稱（留白則使用預設名稱）：</label>
+      <input
+        type="text"
+        id="guild-name-input"
+        class="text-input"
+        maxlength="18"
+        placeholder="預設：兩袖清風冒險工會"
+      />
+      <div class="modal-actions">
+        <button class="btn btn-primary btn-lg" data-action="start-new-game">簽署登記並開業</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 每日營業日報彈窗 -->
+  <div id="report-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-badge">每日結算日報</div>
+      <h2 id="report-title">第 1 日 結算報告</h2>
+      <div id="report-body" class="report-body"></div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" data-action="close-report">進入新的一天</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 勝利達成彈窗 -->
+  <div id="victory-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-badge badge-gold">👑 世界第一冒險工會</div>
+      <h2>傳奇誕生！稱霸大陸！</h2>
+      <p id="victory-desc" class="modal-desc"></p>
+      <div class="modal-actions">
+        <button class="btn btn-primary" data-action="close-victory">繼續自由經營</button>
+        <button class="btn btn-outline" data-action="open-new-game">開啟新一輪挑戰</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 頂部狀態儀表板 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="guild-identity">
+        <div class="guild-title-row">
+          <span class="guild-lv-tag">Lv.<span data-bind="guildLevel">1</span></span>
+          <h1 data-bind="guildName">兩袖清風冒險工會</h1>
+          <button class="icon-btn" title="修改工會名稱" data-action="rename-guild">✏️</button>
+        </div>
+        <div class="guild-subtitle">
+          <span data-bind="guildTitle">鄉村無名小工會</span> ｜
+          所在地：<strong data-bind="townName">不知名的小漁村</strong>（城鎮Lv.<span data-bind="townLevel">6</span>・繁榮度 <span data-bind="townProsperity">-5</span>）
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-box">
+          <span class="stat-label">當前日期</span>
+          <span class="stat-value">第 <strong data-bind="day">1</strong> 天</span>
+        </div>
+        <div class="stat-box stat-gold">
+          <span class="stat-label">工會資金</span>
+          <span class="stat-value"><strong data-bind="gold">500</strong> G</span>
+        </div>
+        <div class="stat-box stat-debt">
+          <span class="stat-label">剩餘債務（日息1%）</span>
+          <span class="stat-value"><strong data-bind="debt">10,000</strong> G</span>
+        </div>
+        <div class="stat-box stat-fame">
+          <span class="stat-label">工會名聲（知名度）</span>
+          <span class="stat-value"><strong data-bind="fame">0</strong></span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="btn btn-accent" data-action="next-day">🌙 結束今日並結算</button>
+      </div>
+    </div>
+
+    <!-- 世界第一競爭進度條 -->
+    <div class="rival-bar-wrap">
+      <div class="rival-bar-info">
+        <span>🏆 世界第一目標：達成 <strong>Lv.6 傳說殿堂工會</strong>・清償債務・名聲超越 <strong><span data-bind="rivalName">皇家聖輝冒險團</span>（<span data-bind="rivalFame">3,000</span>）</strong></span>
+        <span data-bind="rivalProgressText">0 / 3,000 (0%)</span>
+      </div>
+      <div class="progress-track">
+        <div id="rival-progress-fill" class="progress-fill" style="width: 0%;"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主導覽分頁列 -->
+  <nav class="nav-tabs">
+    <button class="tab-btn active" data-tab="hall">📜 委託櫃檯 (<span data-bind="questCount">0</span>)</button>
+    <button class="tab-btn" data-tab="recruit">🧭 冒險者招募 (<span data-bind="rosterCount">0</span>)</button>
+    <button class="tab-btn" data-tab="manage">🏰 工會晉升・城鎮・債務</button>
+    <button class="tab-btn" data-tab="log">📖 經營日誌</button>
+    <div class="nav-spacer"></div>
+    <button class="btn btn-sm btn-outline" data-action="sync-sheet-prompt" title="從發佈的 Google 試算表 CSV 同步最新數值">🔄 同步試算表</button>
+    <button class="btn btn-sm btn-danger-outline" data-action="open-new-game">重新開局</button>
+  </nav>
+
+  <!-- 主內容區 -->
+  <main class="main-container">
+    <!-- 分頁 1：委託櫃檯 -->
+    <section id="tab-hall" class="tab-panel active">
+      <div class="panel-header">
+        <div>
+          <h2>今日委託櫃檯</h2>
+          <p class="panel-hint">
+            接單即預收 <strong>30% 訂金</strong>；任務成功結算剩餘 <strong>70% 尾款</strong>（並依冒險者抽成比例分潤）；若任務失敗則須賠償 <strong>50%（淨虧 20%）</strong>並扣損名聲。同任務 ID 每日僅出現 1 次。
+          </p>
+        </div>
+        <div class="active-badge">
+          執行中委託：<strong data-bind="activeMissionCount">0</strong> 件（今日結算時完成）
+        </div>
+      </div>
+
+      <div id="active-missions-area" class="active-missions-area hidden"></div>
+      <div id="quest-board-grid" class="card-grid"></div>
+    </section>
+
+    <!-- 分頁 2：冒險者招募 -->
+    <section id="tab-recruit" class="tab-panel">
+      <div class="two-col-layout">
+        <!-- 左欄：今日登門散客 -->
+        <div class="col-box">
+          <div class="section-title-row">
+            <div>
+              <h2>🚪 今日登門冒險者</h2>
+              <p class="panel-hint">
+                受工會名聲影響，今日登門上限為 <strong data-bind="visitorCap">3</strong> 人（免聯絡費，當日可立即派單）。
+              </p>
+            </div>
+          </div>
+          <div id="visitors-list" class="stack-list"></div>
+        </div>
+
+        <!-- 右欄：工會布告欄主動聯絡 -->
+        <div class="col-box">
+          <div class="section-title-row">
+            <div>
+              <h2>📌 工會布告欄（主動傳喚）</h2>
+              <p class="panel-hint">
+                聯絡費基礎 10 G（每提升一級費用 ×2：F=10, E=20, D=40, C=80, B=160, A=320, S=640 G），可依專業與等級傳喚好手。
+              </p>
+            </div>
+          </div>
+          <div class="filter-bar">
+            <select id="board-rank-filter" class="select-input">
+              <option value="ALL">全部等級（F ~ S）</option>
+              <option value="F">F 級 (聯絡費 10 G)</option>
+              <option value="E">E 級 (聯絡費 20 G)</option>
+              <option value="D">D 級 (聯絡費 40 G)</option>
+              <option value="C">C 級 (聯絡費 80 G)</option>
+              <option value="B">B 級 (聯絡費 160 G)</option>
+              <option value="A">A 級 (聯絡費 320 G)</option>
+              <option value="S">S 級 (聯絡費 640 G)</option>
+            </select>
+            <select id="board-prof-filter" class="select-input">
+              <option value="ALL">全部專業</option>
+            </select>
+            <button class="btn btn-sm btn-outline" data-action="refresh-board">刷新名片 (20 G)</button>
+          </div>
+          <div id="board-list" class="stack-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 分頁 3：工會晉升・城鎮・債務 -->
+    <section id="tab-manage" class="tab-panel">
+      <div class="three-col-layout">
+        <!-- 1. 債務清償 -->
+        <div class="col-box">
+          <h2>💰 債務償還</h2>
+          <p class="panel-hint">每日結算時未還清的債務會產生 <strong>1% 利息</strong>，盡早還清可減輕利息壓力。</p>
+          <div class="info-card">
+            <div class="kv-row"><span>當前債務餘額</span><strong class="text-danger"><span data-bind="debt">10,000</span> G</strong></div>
+            <div class="kv-row"><span>預估明日利息</span><strong class="text-danger">+<span data-bind="nextInterest">100</span> G</strong></div>
+            <div class="kv-row"><span>可用資金</span><strong class="text-gold"><span data-bind="gold">500</span> G</strong></div>
+          </div>
+          <div class="repay-actions">
+            <button class="btn btn-outline" data-action="repay-debt" data-amount="500">還款 500 G</button>
+            <button class="btn btn-outline" data-action="repay-debt" data-amount="2000">還款 2,000 G</button>
+            <button class="btn btn-primary" data-action="repay-debt" data-amount="ALL">全額 / 最大限度還款</button>
+          </div>
+        </div>
+
+        <!-- 2. 工會等級晉升 -->
+        <div class="col-box">
+          <h2>🏅 工會等級晉升</h2>
+          <p class="panel-hint">提升工會等級可解鎖更高階委託（Lv.1 ～ Lv.6）。</p>
+          <div id="guild-upgrade-box" class="info-card"></div>
+          <div id="guild-levels-table" class="mini-table-wrap"></div>
+        </div>
+
+        <!-- 3. 城鎮投資與搬遷 -->
+        <div class="col-box">
+          <h2>🏘️ 城鎮發展與搬遷</h2>
+          <p class="panel-hint">投資城鎮可提升繁榮度；累積足夠資金後也能直接搬遷至更繁華的城鎮接取高階委託。</p>
+          <div id="town-manage-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 分頁 4：經營日誌 -->
+    <section id="tab-log" class="tab-panel">
+      <div class="panel-header">
+        <h2>📖 工會經營日誌</h2>
+        <button class="btn btn-sm btn-outline" data-action="clear-log">清空紀錄</button>
+      </div>
+      <div id="log-list" class="log-list"></div>
+    </section>
+  </main>
+
+  <!-- 指派冒險者彈窗 -->
+  <div id="assign-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-badge">指派冒險者執行委託</div>
+      <h2 id="assign-quest-title">任務名稱</h2>
+      <div id="assign-quest-summary" class="assign-summary"></div>
+      <h3 class="sub-heading">選擇今日在場的冒險者（登門客與已聯絡冒險者）：</h3>
+      <div id="assign-adventurer-list" class="assign-list"></div>
+      <div class="modal-actions">
+        <button class="btn btn-outline" data-action="close-assign">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 模組化腳本載入（依序載入設定、遊戲引擎、介面層） -->
+  <script src="./js/config.js"></script>
+  <script src="./js/engine.js"></script>
+  <script src="./js/ui.js"></script>
+</body>
+</html>
