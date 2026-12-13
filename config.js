@@ -18,6 +18,7 @@ window.GAME_CONFIG = {
     dailyVisitorMinCap: 1,
     boardBaseContactFee: 10,
     boardFeeMultiplierPerRank: 2,
+    boardDailyMaxBase: 3,
     rivalGuildName: "皇家聖輝冒險團",
     rivalTargetFame: 3000,
     sameRankSuccessBonus: 0.2,
@@ -44,13 +45,13 @@ window.GAME_CONFIG = {
   ],
 
   adventurerRanks: [
-    { rank: "F", numericLevel: 1, combatMin: 10, combatMax: 25, reliabilityMin: 60, reliabilityMax: 80, punctualityMin: 60, punctualityMax: 80, completionMin: 60, completionMax: 80, shareRate: 0.1, weight: 35, specialties: ["草藥採集", "市鎮雜務", "商隊護衛", "城鎮建設"] },
-    { rank: "E", numericLevel: 2, combatMin: 25, combatMax: 45, reliabilityMin: 75, reliabilityMax: 85, punctualityMin: 75, punctualityMax: 90, completionMin: 75, completionMax: 85, shareRate: 0.2, weight: 25, specialties: ["草藥採集", "商隊護衛", "魔物討伐", "城鎮建設", "魔物資源採集"] },
-    { rank: "D", numericLevel: 3, combatMin: 45, combatMax: 70, reliabilityMin: 80, reliabilityMax: 90, punctualityMin: 80, punctualityMax: 90, completionMin: 80, completionMax: 90, shareRate: 0.3, weight: 18, specialties: ["魔物討伐", "商隊護衛", "遺跡探索", "寶物鑑定", "魔物資源採集"] },
-    { rank: "C", numericLevel: 4, combatMin: 70, combatMax: 95, reliabilityMin: 85, reliabilityMax: 95, punctualityMin: 85, punctualityMax: 95, completionMin: 85, completionMax: 95, shareRate: 0.4, weight: 10, specialties: ["魔物討伐", "遺跡探索", "古代鑑定", "商隊護衛", "寶物鑑定", "魔物資源採集"] },
-    { rank: "B", numericLevel: 5, combatMin: 95, combatMax: 130, reliabilityMin: 90, reliabilityMax: 98, punctualityMin: 90, punctualityMax: 98, completionMin: 90, completionMax: 98, shareRate: 0.45, weight: 8, specialties: ["魔物討伐", "遺跡探索", "高階護衛", "古代鑑定", "寶物鑑定", "魔物資源採集"] },
-    { rank: "A", numericLevel: 6, combatMin: 130, combatMax: 150, reliabilityMin: 95, reliabilityMax: 100, punctualityMin: 95, punctualityMax: 100, completionMin: 95, completionMax: 100, shareRate: 0.5, weight: 3, specialties: ["魔物討伐", "遺跡探索", "高階護衛", "古代鑑定", "寶物鑑定", "魔物資源採集"] },
-    { rank: "S", numericLevel: 7, combatMin: 150, combatMax: 180, reliabilityMin: 99, reliabilityMax: 100, punctualityMin: 99, punctualityMax: 100, completionMin: 99, completionMax: 100, shareRate: 0.55, weight: 1, specialties: ["魔物討伐", "遺跡探索", "高階護衛", "古代鑑定", "王族護衛", "寶物鑑定", "魔王討伐"] }
+    { rank: "F", numericLevel: 1, combatMin: 10, combatMax: 25, reliabilityMin: 60, reliabilityMax: 80, punctualityMin: 60, punctualityMax: 80, completionMin: 60, completionMax: 80, shareRate: 0.1, weight: 35, specialties: ["草藥採集", "市鎮雜務", "商隊護衛", "城鎮建設"], minTownLevel: 6 },
+    { rank: "E", numericLevel: 2, combatMin: 25, combatMax: 45, reliabilityMin: 75, reliabilityMax: 85, punctualityMin: 75, punctualityMax: 90, completionMin: 75, completionMax: 85, shareRate: 0.2, weight: 25, specialties: ["草藥採集", "商隊護衛", "魔物討伐", "城鎮建設", "魔物資源採集"], minTownLevel: 6 },
+    { rank: "D", numericLevel: 3, combatMin: 45, combatMax: 70, reliabilityMin: 80, reliabilityMax: 90, punctualityMin: 80, punctualityMax: 90, completionMin: 80, completionMax: 90, shareRate: 0.3, weight: 18, specialties: ["魔物討伐", "商隊護衛", "遺跡探索", "寶物鑑定", "魔物資源採集"], minTownLevel: 5 },
+    { rank: "C", numericLevel: 4, combatMin: 70, combatMax: 95, reliabilityMin: 85, reliabilityMax: 95, punctualityMin: 85, punctualityMax: 95, completionMin: 85, completionMax: 95, shareRate: 0.4, weight: 10, specialties: ["魔物討伐", "遺跡探索", "古代鑑定", "商隊護衛", "寶物鑑定", "魔物資源採集"], minTownLevel: 4 },
+    { rank: "B", numericLevel: 5, combatMin: 95, combatMax: 130, reliabilityMin: 90, reliabilityMax: 98, punctualityMin: 90, punctualityMax: 98, completionMin: 90, completionMax: 98, shareRate: 0.45, weight: 8, specialties: ["魔物討伐", "遺跡探索", "高階護衛", "古代鑑定", "寶物鑑定", "魔物資源採集"], minTownLevel: 3 },
+    { rank: "A", numericLevel: 6, combatMin: 130, combatMax: 150, reliabilityMin: 95, reliabilityMax: 100, punctualityMin: 95, punctualityMax: 100, completionMin: 95, completionMax: 100, shareRate: 0.5, weight: 3, specialties: ["魔物討伐", "遺跡探索", "高階護衛", "古代鑑定", "寶物鑑定", "魔物資源採集"], minTownLevel: 2 },
+    { rank: "S", numericLevel: 7, combatMin: 150, combatMax: 180, reliabilityMin: 99, reliabilityMax: 100, punctualityMin: 99, punctualityMax: 100, completionMin: 99, completionMax: 100, shareRate: 0.55, weight: 1, specialties: ["魔物討伐", "遺跡探索", "高階護衛", "古代鑑定", "王族護衛", "寶物鑑定", "魔王討伐"], minTownLevel: 1 }
   ],
 
   quests: [
