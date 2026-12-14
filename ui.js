@@ -1,7 +1,6 @@
 /**
  * 【介面橋接層】
- * 沿用原本的 CSS class（quest-card / adv-card / assign-option / tag-rank 等）與 data-bind 結構，
- * 並整合：櫃檯迎客、雙時間軸委託派發、補給道具、聯絡簿與升階考試、新手操作教學。
+ * 負責將 GameEngine 狀態渲染至 HTML 畫面，處理櫃檯迎客、委託派發、補給道具、聯絡簿升階與新手教學彈窗。
  */
 (function () {
   const E = window.GameEngine;
@@ -94,8 +93,9 @@
 
   function renderTutorialModal() {
     const modal = document.getElementById("tutorial-modal");
+    const startModal = document.getElementById("start-modal");
     if (!modal) return;
-    if (state.tutorialDone) {
+    if (state.tutorialDone || (startModal && !startModal.classList.contains("hidden"))) {
       modal.classList.add("hidden");
       return;
     }
@@ -121,7 +121,6 @@
   }
 
   function renderCounterAndQuests() {
-    // 1. 櫃檯逐位迎客
     const stage = document.getElementById("guest-stage");
     const progressEl = document.getElementById("guest-progress");
     const total = state.guestQueue.length;
@@ -233,7 +232,6 @@
       `;
     }
 
-    // 2. 出勤執行中委託
     const activeArea = document.getElementById("active-missions-area");
     const onQuests = state.activeQuests.filter(q => q.status === "ON_QUEST");
     if (onQuests.length > 0) {
@@ -259,7 +257,6 @@
       activeArea.innerHTML = "";
     }
 
-    // 3. 待派發委託卡片
     const grid = document.getElementById("quest-board-grid");
     const acceptedQuests = state.activeQuests.filter(q => q.status === "ACCEPTED");
     if (acceptedQuests.length === 0) {
@@ -692,7 +689,6 @@
     }
   }
 
-  // 全域事件委派
   document.addEventListener("click", (e) => {
     const tabBtn = e.target.closest("[data-tab]");
     if (tabBtn) {
@@ -716,6 +712,7 @@
       renderAll();
     } else if (action === "open-new-game") {
       document.getElementById("victory-modal").classList.add("hidden");
+      document.getElementById("tutorial-modal").classList.add("hidden");
       document.getElementById("guild-name-input").value = "";
       document.getElementById("start-modal").classList.remove("hidden");
     } else if (action === "rename-guild") {
@@ -850,7 +847,7 @@
   document.getElementById("board-rank-filter")?.addEventListener("change", renderRecruitTab);
   document.getElementById("board-prof-filter")?.addEventListener("change", renderRecruitTab);
 
-  // 初始化
+  // 初始化入口：先顯示開局命名視窗，待玩家確認後才彈出新手教學
   populateSpecialtyFilter();
   const saved = E.loadGame();
   if (saved) {
@@ -858,7 +855,7 @@
     renderAll();
   } else {
     state = E.createInitialState(CFG.global.defaultGuildName, true);
-    renderAll();
     document.getElementById("start-modal").classList.remove("hidden");
+    renderAll();
   }
 })();
