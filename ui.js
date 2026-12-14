@@ -1,6 +1,6 @@
 /**
  * 【介面橋接層】
- * 負責將 GameEngine 狀態渲染至 HTML 畫面，處理櫃檯迎客、委託派發、補給道具、聯絡簿升階與新手教學彈窗。
+ * 負責將 GameEngine 狀態渲染至 HTML 畫面，處理開局命名、新手導覽、櫃檯迎客、委託派發與聯絡簿升階。
  */
 (function () {
   const E = window.GameEngine;
@@ -53,7 +53,7 @@
     const select = document.getElementById("board-prof-filter");
     if (!select) return;
     const set = new Set();
-    CFG.adventurerRanks.forEach(r => r.specialties.forEach(s => set.add(s)));
+    (CFG.adventurerRanks || []).forEach(r => (r.specialties || []).forEach(s => set.add(s)));
     select.innerHTML = `<option value="ALL">全部專業</option>` +
       Array.from(set).map(s => `<option value="${s}">${s}</option>`).join("");
   }
@@ -95,7 +95,7 @@
     const modal = document.getElementById("tutorial-modal");
     const startModal = document.getElementById("start-modal");
     if (!modal) return;
-    if (state.tutorialDone || (startModal && !startModal.classList.contains("hidden"))) {
+    if (!state.hasStarted || state.tutorialDone || (startModal && !startModal.classList.contains("hidden"))) {
       modal.classList.add("hidden");
       return;
     }
@@ -164,10 +164,10 @@
               <div><span>繁榮 / 名聲</span><strong class="text-success">+${q.prosperityGain} / +${q.fameGain}</strong></div>
             </div>
             <div style="display:flex; gap:8px; margin-top:10px;">
-              <button class="btn btn-primary" style="flex:1;" data-action="accept-guest-quest" ${canTake ? "" : "disabled"}>
+              <button type="button" class="btn btn-primary" style="flex:1;" data-action="accept-guest-quest" ${canTake ? "" : "disabled"}>
                 ${canTake ? `接下委託（先領訂金 +${deposit} G）` : `需工會 Lv.${q.reqGuildLevel} 才可承接`}
               </button>
-              <button class="btn btn-outline" data-action="dismiss-guest">婉拒並迎下一位</button>
+              <button type="button" class="btn btn-outline" data-action="dismiss-guest">婉拒並迎下一位</button>
             </div>
           </div>
         </article>
@@ -192,8 +192,8 @@
             <span>🎯 達成率：<strong>${a.completion}%</strong></span>
           </div>
           <div style="display:flex; gap:8px; margin-top:10px;">
-            <button class="btn btn-primary" data-action="recruit-guest-adv">請入今日待命名單</button>
-            <button class="btn btn-outline" data-action="dismiss-guest">目送離開並迎下一位</button>
+            <button type="button" class="btn btn-primary" data-action="recruit-guest-adv">請入今日待命名單</button>
+            <button type="button" class="btn btn-outline" data-action="dismiss-guest">目送離開並迎下一位</button>
           </div>
         </div>
       `;
@@ -217,7 +217,7 @@
                     </div>
                     <p class="panel-hint">${it.desc}</p>
                   </div>
-                  <button class="btn btn-sm btn-primary" style="width:100%; margin-top:8px;"
+                  <button type="button" class="btn btn-sm btn-primary" style="width:100%; margin-top:8px;"
                     data-action="buy-item" data-item-id="${it.id}" ${state.gold < it.price ? "disabled" : ""}>
                     購買補給（${it.price} G）
                   </button>
@@ -226,7 +226,7 @@
             }).join("")}
           </div>
           <div style="margin-top:10px; text-align:right;">
-            <button class="btn btn-outline" data-action="dismiss-guest">道別並迎下一位</button>
+            <button type="button" class="btn btn-outline" data-action="dismiss-guest">道別並迎下一位</button>
           </div>
         </div>
       `;
@@ -285,7 +285,7 @@
                 <div><span>總報酬（已領訂金 ${q.deposit} G）</span><strong class="text-gold">${q.totalReward.toLocaleString()} G</strong></div>
                 <div><span>繁榮 / 名聲</span><strong class="text-success">+${q.prosperityGain} / +${q.fameGain}</strong></div>
               </div>
-              <button class="btn btn-primary" style="width:100%; margin-top:10px;" data-action="open-assign" data-quest-id="${q.instanceId}">
+              <button type="button" class="btn btn-primary" style="width:100%; margin-top:10px;" data-action="open-assign" data-quest-id="${q.instanceId}">
                 指派冒險者出發
               </button>
             </div>
@@ -303,7 +303,7 @@
     let actionHtml = "";
     if (mode === "BOARD") {
       actionHtml = `
-        <button class="btn btn-sm btn-primary" data-action="contact-board" data-adv-id="${adv.id}" ${state.gold < adv.contactFee ? "disabled" : ""}>
+        <button type="button" class="btn btn-sm btn-primary" data-action="contact-board" data-adv-id="${adv.id}" ${state.gold < adv.contactFee ? "disabled" : ""}>
           傳喚前來（聯絡費 ${adv.contactFee} G）
         </button>
       `;
@@ -346,8 +346,8 @@
       invEl.innerHTML = invEntries.map(([id, cnt]) => {
         const it = E.getItemCfg(id);
         return `<div class="info-card" style="margin-bottom:8px;">
-          <strong>${it.name}</strong> × <strong class="text-gold">${cnt}</strong>
-          <div class="panel-hint">${it.desc}</div>
+          <strong>${it ? it.name : id}</strong> × <strong class="text-gold">${cnt}</strong>
+          <div class="panel-hint">${it ? it.desc : ""}</div>
         </div>`;
       }).join("");
     }
@@ -383,7 +383,7 @@
                 <span class="adv-name">升階考試任務卡</span>
                 <span class="tag tag-prof">持有 ${owned} 張</span>
               </div>
-              <button class="btn btn-sm btn-primary" data-action="buy-exam-card" data-rank="${r.rank}" ${state.gold < r.upgradeCardPrice ? "disabled" : ""}>
+              <button type="button" class="btn btn-sm btn-primary" data-action="buy-exam-card" data-rank="${r.rank}" ${state.gold < r.upgradeCardPrice ? "disabled" : ""}>
                 購買（${r.upgradeCardPrice.toLocaleString()} G）
               </button>
             </div>
@@ -420,12 +420,12 @@
                 <span>💰 抽成：<strong>${Math.round(adv.shareRate * 100)}%</strong></span>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
-                <button class="btn btn-sm btn-outline" data-action="summon-book-adv" data-adv-id="${adv.id}"
+                <button type="button" class="btn btn-sm btn-outline" data-action="summon-book-adv" data-adv-id="${adv.id}"
                   ${adv.status !== "AVAILABLE" || isSummoned || isPending ? "disabled" : ""}>
                   ${isSummoned ? "已在今日待命名單" : (isPending ? "已預約（明天報到）" : "免費聯絡前來（隔日到）")}
                 </button>
                 ${nextR
-                  ? `<button class="btn btn-sm btn-primary" data-action="start-exam" data-adv-id="${adv.id}" ${canExam ? "" : "disabled"}>
+                  ? `<button type="button" class="btn btn-sm btn-primary" data-action="start-exam" data-adv-id="${adv.id}" ${canExam ? "" : "disabled"}>
                       ${(adv.exp || 0) < reqExp ? `需 ${reqExp} EXP 才可考 ${nextR.rank} 級` : ((state.examCards[adv.rank] || 0) <= 0 ? `需購買 ${adv.rank} 級任務卡` : `舉辦 ${nextR.rank} 級升階考試`)}
                     </button>`
                   : `<span class="tag tag-rank">已達最高 S 級</span>`}
@@ -439,7 +439,7 @@
         <div>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
             <h3>📒 冒險者聯絡簿（${state.addressBook.length} / ${state.addressBookCap}）</h3>
-            <button class="btn btn-sm btn-primary" data-action="expand-book" ${state.gold < expandCost ? "disabled" : ""}>
+            <button type="button" class="btn btn-sm btn-primary" data-action="expand-book" ${state.gold < expandCost ? "disabled" : ""}>
               擴充 +${CFG.global.addressBookExpandStep} 格（${expandCost.toLocaleString()} G）
             </button>
           </div>
@@ -466,7 +466,7 @@
         <div class="kv-row"><span>下一等級</span><strong>Lv.${nextMeta.level} ${nextMeta.title}</strong></div>
         <div class="kv-row"><span>晉升名聲需求</span><strong class="${state.fame >= nextMeta.reqFame ? "text-success" : "text-danger"}">${state.fame} / ${nextMeta.reqFame}</strong></div>
         <div class="kv-row"><span>晉升資金需求</span><strong class="${state.gold >= nextMeta.reqGold ? "text-success" : "text-danger"}">${state.gold.toLocaleString()} / ${nextMeta.reqGold.toLocaleString()} G</strong></div>
-        <button class="btn btn-primary" style="width:100%; margin-top:10px;" ${canUpgrade ? "" : "disabled"} data-action="upgrade-guild">
+        <button type="button" class="btn btn-primary" style="width:100%; margin-top:10px;" ${canUpgrade ? "" : "disabled"} data-action="upgrade-guild">
           申請晉升至 Lv.${nextMeta.level}
         </button>
       `;
@@ -507,8 +507,8 @@
           <div class="panel-hint">${t.desc}｜繁榮度：<strong>${curPros}</strong>${t.upgradeProsperity ? ` / 目標 ${t.upgradeProsperity}` : "（最高繁榮）"}</div>
           <div style="margin-top:8px; display:flex; gap:8px;">
             ${isCurrent
-              ? `<button class="btn btn-sm btn-accent" data-action="invest-town" ${state.gold < t.investCost ? "disabled" : ""}>投資城鎮（${t.investCost.toLocaleString()} G → 繁榮 +${t.investGain}）</button>`
-              : `<button class="btn btn-sm btn-outline" data-action="move-town" data-town-id="${t.id}" ${state.gold < cost ? "disabled" : ""}>搬遷至此（${cost.toLocaleString()} G）</button>`
+              ? `<button type="button" class="btn btn-sm btn-accent" data-action="invest-town" ${state.gold < t.investCost ? "disabled" : ""}>投資城鎮（${t.investCost.toLocaleString()} G → 繁榮 +${t.investGain}）</button>`
+              : `<button type="button" class="btn btn-sm btn-outline" data-action="move-town" data-town-id="${t.id}" ${state.gold < cost ? "disabled" : ""}>搬遷至此（${cost.toLocaleString()} G）</button>`
             }
           </div>
         </div>
@@ -539,6 +539,15 @@
     renderBookTab();
     renderManageTab();
     renderLogs();
+  }
+
+  function confirmStartNewGame() {
+    const input = document.getElementById("guild-name-input");
+    const name = input && input.value.trim() ? input.value.trim() : CFG.global.defaultGuildName;
+    state = E.createInitialState(name, true);
+    state.hasStarted = true;
+    document.getElementById("start-modal")?.classList.add("hidden");
+    renderAll();
   }
 
   function openAssignModal(questInstanceId) {
@@ -611,7 +620,7 @@
             </div>
             <div style="text-align:right; min-width:120px;">
               <div class="rate-highlight">成功率 ${rate}%</div>
-              <button class="btn btn-sm btn-primary" style="margin-top:4px;" data-action="confirm-assign" data-adv-id="${adv.id}">
+              <button type="button" class="btn btn-sm btn-primary" style="margin-top:4px;" data-action="confirm-assign" data-adv-id="${adv.id}">
                 派他出任務
               </button>
             </div>
@@ -663,7 +672,7 @@
           const already = adv.inAddressBook || state.addressBook.some(a => a.id === adv.id);
           return `<div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
             <span><strong>${adv.name}</strong>（${adv.rank} 級｜戰力 ${adv.combat}｜可靠 ${adv.reliability}%）</span>
-            <button class="btn btn-sm btn-primary" data-action="invite-book" data-adv-id="${adv.id}" ${already ? "disabled" : ""}>
+            <button type="button" class="btn btn-sm btn-primary" data-action="invite-book" data-adv-id="${adv.id}" ${already ? "disabled" : ""}>
               ${already ? "已加入" : "留下聯絡方式"}
             </button>
           </div>`;
@@ -690,140 +699,149 @@
   }
 
   document.addEventListener("click", (e) => {
-    const tabBtn = e.target.closest("[data-tab]");
-    if (tabBtn) {
-      const targetTab = tabBtn.getAttribute("data-tab");
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
-      tabBtn.classList.add("active");
-      document.getElementById(`tab-${targetTab}`)?.classList.add("active");
-      return;
-    }
-
-    const actionEl = e.target.closest("[data-action]");
-    if (!actionEl) return;
-    const action = actionEl.getAttribute("data-action");
-
-    if (action === "start-new-game") {
-      const input = document.getElementById("guild-name-input");
-      const name = input && input.value.trim() ? input.value.trim() : CFG.global.defaultGuildName;
-      state = E.createInitialState(name, true);
-      document.getElementById("start-modal").classList.add("hidden");
-      renderAll();
-    } else if (action === "open-new-game") {
-      document.getElementById("victory-modal").classList.add("hidden");
-      document.getElementById("tutorial-modal").classList.add("hidden");
-      document.getElementById("guild-name-input").value = "";
-      document.getElementById("start-modal").classList.remove("hidden");
-    } else if (action === "rename-guild") {
-      const next = prompt("請輸入新的工會名稱：", state.guildName);
-      if (next && next.trim()) {
-        state.guildName = next.trim();
-        renderAll();
+    try {
+      const tabBtn = e.target.closest("[data-tab]");
+      if (tabBtn) {
+        const targetTab = tabBtn.getAttribute("data-tab");
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+        tabBtn.classList.add("active");
+        document.getElementById(`tab-${targetTab}`)?.classList.add("active");
+        return;
       }
-    } else if (action === "open-tutorial") {
-      state.tutorialDone = false;
-      state.tutorialStep = 1;
-      renderAll();
-    } else if (action === "accept-guest-quest") {
-      const res = E.acceptCurrentGuestQuest(state);
-      if (!res.ok) return toast(res.reason, "warn");
-      toast(`已接下【${res.quest.name}】，收到訂金 +${res.quest.deposit} G`, "ok");
-      renderAll();
-    } else if (action === "recruit-guest-adv") {
-      const res = E.recruitCurrentGuestAdventurer(state);
-      if (!res.ok) return toast(res.reason, "warn");
-      toast(`${res.adventurer.name} 已加入今日待命名單`, "ok");
-      renderAll();
-    } else if (action === "buy-item") {
-      const res = E.buyMerchantItem(state, actionEl.getAttribute("data-item-id"));
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("已購入補給道具！", "ok");
-      renderAll();
-    } else if (action === "dismiss-guest") {
-      E.dismissCurrentGuest(state);
-      renderAll();
-    } else if (action === "open-assign") {
-      openAssignModal(actionEl.getAttribute("data-quest-id"));
-    } else if (action === "close-assign") {
-      document.getElementById("assign-modal").classList.add("hidden");
-      currentAssignQuestId = null;
-    } else if (action === "confirm-assign") {
-      const advId = actionEl.getAttribute("data-adv-id");
-      const chosenItem = document.getElementById("assign-supply-select")?.value || null;
-      const res = E.dispatchQuest(state, currentAssignQuestId, advId, chosenItem);
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("已派發冒險者出發！", "ok");
-      document.getElementById("assign-modal").classList.add("hidden");
-      currentAssignQuestId = null;
-      renderAll();
-    } else if (action === "contact-board") {
-      const res = E.hireBoardAdventurer(state, actionEl.getAttribute("data-adv-id"));
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("已傳喚冒險者前來待命！", "ok");
-      renderAll();
-    } else if (action === "expand-book") {
-      const res = E.expandAddressBook(state);
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("聯絡簿容量已擴充！", "ok");
-      renderAll();
-    } else if (action === "buy-exam-card") {
-      const res = E.buyExamCard(state, actionEl.getAttribute("data-rank"));
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("已購買升階任務卡！", "ok");
-      renderAll();
-    } else if (action === "summon-book-adv") {
-      const res = E.summonFromAddressBook(state, actionEl.getAttribute("data-adv-id"));
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("已發出聯絡，明天一早報到！", "ok");
-      renderAll();
-    } else if (action === "start-exam") {
-      const res = E.startExamForAdventurer(state, actionEl.getAttribute("data-adv-id"));
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("已建立升階考試委託，請回到「櫃檯迎客」的待派委託中指派本人出發！", "ok");
-      renderAll();
-    } else if (action === "invite-book") {
-      const res = E.addToAddressBook(state, actionEl.getAttribute("data-adv-id"));
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("已加入聯絡簿！", "ok");
-      if (state.lastDaySummary) showReportModal(state.lastDaySummary);
-      renderAll();
-    } else if (action === "repay-debt") {
-      const raw = actionEl.getAttribute("data-amount");
-      const amt = raw === "ALL" ? Math.min(state.gold, state.debt) : Number(raw);
-      const res = E.payDebt(state, amt);
-      if (!res.ok) return toast(res.reason, "warn");
-      toast(`已還款 ${res.paid.toLocaleString()} G`, "ok");
-      renderAll();
-      checkEndModals();
-    } else if (action === "upgrade-guild") {
-      const res = E.upgradeGuildLevel(state);
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("工會晉升成功！", "ok");
-      renderAll();
-      checkEndModals();
-    } else if (action === "invest-town") {
-      const res = E.investTown(state);
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("城鎮投資成功！", "ok");
-      renderAll();
-    } else if (action === "move-town") {
-      const res = E.moveTown(state, actionEl.getAttribute("data-town-id"));
-      if (!res.ok) return toast(res.reason, "warn");
-      toast("已搬遷至新市鎮！", "ok");
-      renderAll();
-    } else if (action === "next-day") {
-      const res = E.endDay(state);
-      if (!res.ok) return toast(res.reason, "warn");
-      renderAll();
-      showReportModal(res.report);
-    } else if (action === "close-report") {
-      if (state.lastDaySummary) state.lastDaySummary.dismissed = true;
-      document.getElementById("report-modal").classList.add("hidden");
-      renderAll();
-      checkEndModals();
-    } else if (action === "close-victory") {
-      document.getElementById("victory-modal").classList.add("hidden");
+
+      const actionEl = e.target.closest("[data-action]");
+      if (!actionEl) return;
+      const action = actionEl.getAttribute("data-action");
+
+      if (action === "start-new-game") {
+        confirmStartNewGame();
+      } else if (action === "open-new-game") {
+        document.getElementById("victory-modal")?.classList.add("hidden");
+        document.getElementById("tutorial-modal")?.classList.add("hidden");
+        const input = document.getElementById("guild-name-input");
+        if (input) input.value = "";
+        document.getElementById("start-modal")?.classList.remove("hidden");
+      } else if (action === "rename-guild") {
+        const next = prompt("請輸入新的工會名稱：", state.guildName);
+        if (next && next.trim()) {
+          state.guildName = next.trim();
+          renderAll();
+        }
+      } else if (action === "open-tutorial") {
+        state.tutorialDone = false;
+        state.tutorialStep = 1;
+        renderAll();
+      } else if (action === "accept-guest-quest") {
+        const res = E.acceptCurrentGuestQuest(state);
+        if (!res.ok) return toast(res.reason, "warn");
+        toast(`已接下【${res.quest.name}】，收到訂金 +${res.quest.deposit} G`, "ok");
+        renderAll();
+      } else if (action === "recruit-guest-adv") {
+        const res = E.recruitCurrentGuestAdventurer(state);
+        if (!res.ok) return toast(res.reason, "warn");
+        toast(`${res.adventurer.name} 已加入今日待命名單`, "ok");
+        renderAll();
+      } else if (action === "buy-item") {
+        const res = E.buyMerchantItem(state, actionEl.getAttribute("data-item-id"));
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("已購入補給道具！", "ok");
+        renderAll();
+      } else if (action === "dismiss-guest") {
+        E.dismissCurrentGuest(state);
+        renderAll();
+      } else if (action === "open-assign") {
+        openAssignModal(actionEl.getAttribute("data-quest-id"));
+      } else if (action === "close-assign") {
+        document.getElementById("assign-modal")?.classList.add("hidden");
+        currentAssignQuestId = null;
+      } else if (action === "confirm-assign") {
+        const advId = actionEl.getAttribute("data-adv-id");
+        const chosenItem = document.getElementById("assign-supply-select")?.value || null;
+        const res = E.dispatchQuest(state, currentAssignQuestId, advId, chosenItem);
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("已派發冒險者出發！", "ok");
+        document.getElementById("assign-modal")?.classList.add("hidden");
+        currentAssignQuestId = null;
+        renderAll();
+      } else if (action === "contact-board") {
+        const res = E.hireBoardAdventurer(state, actionEl.getAttribute("data-adv-id"));
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("已傳喚冒險者前來待命！", "ok");
+        renderAll();
+      } else if (action === "expand-book") {
+        const res = E.expandAddressBook(state);
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("聯絡簿容量已擴充！", "ok");
+        renderAll();
+      } else if (action === "buy-exam-card") {
+        const res = E.buyExamCard(state, actionEl.getAttribute("data-rank"));
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("已購買升階任務卡！", "ok");
+        renderAll();
+      } else if (action === "summon-book-adv") {
+        const res = E.summonFromAddressBook(state, actionEl.getAttribute("data-adv-id"));
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("已發出聯絡，明天一早報到！", "ok");
+        renderAll();
+      } else if (action === "start-exam") {
+        const res = E.startExamForAdventurer(state, actionEl.getAttribute("data-adv-id"));
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("已建立升階考試委託，請回到「櫃檯迎客」的待派委託中指派本人出發！", "ok");
+        renderAll();
+      } else if (action === "invite-book") {
+        const res = E.addToAddressBook(state, actionEl.getAttribute("data-adv-id"));
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("已加入聯絡簿！", "ok");
+        if (state.lastDaySummary) showReportModal(state.lastDaySummary);
+        renderAll();
+      } else if (action === "repay-debt") {
+        const raw = actionEl.getAttribute("data-amount");
+        const amt = raw === "ALL" ? Math.min(state.gold, state.debt) : Number(raw);
+        const res = E.payDebt(state, amt);
+        if (!res.ok) return toast(res.reason, "warn");
+        toast(`已還款 ${res.paid.toLocaleString()} G`, "ok");
+        renderAll();
+        checkEndModals();
+      } else if (action === "upgrade-guild") {
+        const res = E.upgradeGuildLevel(state);
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("工會晉升成功！", "ok");
+        renderAll();
+        checkEndModals();
+      } else if (action === "invest-town") {
+        const res = E.investTown(state);
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("城鎮投資成功！", "ok");
+        renderAll();
+      } else if (action === "move-town") {
+        const res = E.moveTown(state, actionEl.getAttribute("data-town-id"));
+        if (!res.ok) return toast(res.reason, "warn");
+        toast("已搬遷至新市鎮！", "ok");
+        renderAll();
+      } else if (action === "next-day") {
+        const res = E.endDay(state);
+        if (!res.ok) return toast(res.reason, "warn");
+        renderAll();
+        showReportModal(res.report);
+      } else if (action === "close-report") {
+        if (state.lastDaySummary) state.lastDaySummary.dismissed = true;
+        document.getElementById("report-modal")?.classList.add("hidden");
+        renderAll();
+        checkEndModals();
+      } else if (action === "close-victory") {
+        document.getElementById("victory-modal")?.classList.add("hidden");
+      }
+    } catch (err) {
+      console.error(err);
+      toast(`操作發生錯誤：${err.message}`, "warn");
+    }
+  });
+
+  document.getElementById("guild-name-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      confirmStartNewGame();
     }
   });
 
@@ -847,7 +865,7 @@
   document.getElementById("board-rank-filter")?.addEventListener("change", renderRecruitTab);
   document.getElementById("board-prof-filter")?.addEventListener("change", renderRecruitTab);
 
-  // 初始化入口：先顯示開局命名視窗，待玩家確認後才彈出新手教學
+  // 初始化入口：無有效進度時自動彈出開局命名視窗
   populateSpecialtyFilter();
   const saved = E.loadGame();
   if (saved) {
@@ -855,7 +873,7 @@
     renderAll();
   } else {
     state = E.createInitialState(CFG.global.defaultGuildName, true);
-    document.getElementById("start-modal").classList.remove("hidden");
+    document.getElementById("start-modal")?.classList.remove("hidden");
     renderAll();
   }
 })();
