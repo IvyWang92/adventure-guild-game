@@ -32,7 +32,8 @@ window.GAME_CONFIG = {
     "addressBookExpandCostMult": 1.8,
     "addressBookSummonWaitDays": 1,
     "baseQuestExp": 25,
-    "merchantChance": 0.25
+    "merchantChance": 0.2,
+    "maxDailyMerchants": 1     // 每日最多出現旅行商人數量（上限 1 位）
   },
   "towns": [
     {
