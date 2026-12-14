@@ -1,576 +1,940 @@
 /**
- * 【純遊戲邏輯引擎】
- * 負責所有數值計算、任務去重抽樣、30%訂金/50%賠償金流、成功率算式、跨日結算與存讀檔。
- * 完全不依賴 DOM，方便未來任意替換介面！
+ * 【遊戲核心引擎】
+ * 負責：深空當鋪逐位迎客、雙時間軸（期限/工期/派發截止日/遲到扣薪）、
+ * 聯絡簿、升階考試任務卡、補給道具、城鎮繁榮度、債務利息與存檔管理。
  */
-window.GuildEngine = (function () {
-  const STORAGE_KEY = "adventure_guild_save_v1";
+(function () {
+  const CFG = window.GAME_CONFIG;
+  const STORAGE_KEY = "GUILD_TYCOON_SAVE_V2";
 
-  const FIRST_NAMES = ["雷恩", "艾莉絲", "巴爾克", "莉娜", "凱爾", "菲歐娜", "加雷斯", "賽琳娜", "羅蘭", "米婭", "布萊恩", "索菲亞", "奧斯卡", "伊芙", "哈克", "梅琳", "亞瑟", "諾亞", "溫蒂", "里昂"];
-  const EPITHETS = ["疾風", "鐵壁", "銀翼", "赤焰", "暗影", "晨星", "橡木", "蒼藍", "霜刃", "烈陽", "夜梟", "岩心", "翠葉", "金瞳"];
-
-  let state = null;
-  let uidCounter = 1;
-
-  function nextUid(prefix) {
-    uidCounter += 1;
-    return `${prefix}_${Date.now()}_${uidCounter}`;
-  }
+  const SURNAMES = ["林", "陳", "張", "李", "王", "蘇", "蕭", "許", "鄭", "謝", "葉", "白", "艾", "羅", "雷", "凱", "亞", "諾"];
+  const GIVEN_NAMES = ["阿哲", "小雨", "雷歐", "薇薇", "凱恩", "米亞", "賽勒", "露娜", "阿修", "菲娜", "里昂", "伊娃", "巴特", "莉莉", "克里斯", "艾莉", "索爾", "瑪雅"];
+  const TITLES = ["見習生", "旅人", "劍士", "斥候", "學者", "老手", "獵手", "行者"];
 
   function randInt(min, max) {
     return Math.floor(Math.random() * (max - min + 1)) + min;
   }
 
-  function shuffle(arr) {
-    const copy = arr.slice();
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
+  function pickRandom(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function getTownById(id) {
+    return CFG.towns.find(t => t.id === id) || CFG.towns[0];
+  }
+
+  function getGuildLevelCfg(level) {
+    return CFG.guildLevels.find(l => l.level === level) || CFG.guildLevels[0];
+  }
+
+  function getRankCfg(rank) {
+    return CFG.adventurerRanks.find(r => r.rank === rank) || CFG.adventurerRanks[0];
+  }
+
+  function getNextRankCfg(rank) {
+    const cur = getRankCfg(rank);
+    return CFG.adventurerRanks.find(r => r.numericLevel === cur.numericLevel + 1) || null;
+  }
+
+  function getItemCfg(itemId) {
+    return CFG.items.find(i => i.id === itemId) || null;
+  }
+
+  function generateAdventurerName(usedNames = new Set()) {
+    for (let i = 0; i < 40; i++) {
+      const name = `${pickRandom(SURNAMES)}${pickRandom(GIVEN_NAMES)}`;
+      if (!usedNames.has(name)) return name;
     }
-    return copy;
+    return `${pickRandom(SURNAMES)}${pickRandom(GIVEN_NAMES)}·${pickRandom(TITLES)}`;
   }
 
-  function getConfig() {
-    return window.GAME_CONFIG;
-  }
+  function rollAdventurerStats(rankStr, floorStats = null) {
+    const rCfg = getRankCfg(rankStr);
+    const combat = randInt(rCfg.combatMin, rCfg.combatMax);
+    const reliability = randInt(rCfg.reliabilityMin, rCfg.reliabilityMax);
+    const punctuality = randInt(rCfg.punctualityMin, rCfg.punctualityMax);
+    const completion = randInt(rCfg.completionMin, rCfg.completionMax);
 
-  function getRankMeta(rankLetter) {
-    return getConfig().adventurerRanks.find(r => r.rank === rankLetter) || getConfig().adventurerRanks[0];
-  }
-
-  function getGuildLevelMeta(lv) {
-    const levels = getConfig().guildLevels;
-    return levels.find(g => g.level === lv) || levels[levels.length - 1];
-  }
-
-  function getTownMeta(townId) {
-    return getConfig().towns.find(t => t.id === townId) || getConfig().towns[0];
-  }
-
-  // 計算當日登門冒險者人數上限（受名聲增減）
-  function getVisitorCap(fame) {
-    const g = getConfig().global;
-    const steps = Math.floor(fame / g.visitorFameStep);
-    const cap = g.dailyVisitorMaxBase + steps * g.visitorFameBonusPerStep;
-    return Math.max(g.dailyVisitorMinCap, cap);
-  }
-
-  // 計算當日布告欄名片出現上限（與主動登門上限一致，依名聲步長增減）
-  function getBoardCap(fame) {
-    const g = getConfig().global;
-    const base = g.boardDailyMaxBase ?? g.dailyVisitorMaxBase;
-    const steps = Math.floor(fame / g.visitorFameStep);
-    const cap = base + steps * g.visitorFameBonusPerStep;
-    return Math.max(g.dailyVisitorMinCap, cap);
-  }
-
-  // 計算布告欄聯絡費（基礎10G，每高一級 *2）
-  function getContactFee(rankLetter) {
-    const g = getConfig().global;
-    const meta = getRankMeta(rankLetter);
-    return Math.round(g.boardBaseContactFee * Math.pow(g.boardFeeMultiplierPerRank, meta.numericLevel - 1));
-  }
-
-  // 取得當前城鎮等級允許出現的冒險者等級池（minTownLevel >= 當前城鎮等級）
-  function getEligibleRanksForCurrentTown() {
-    const currentTown = state ? state.towns[state.currentTownId] : getConfig().towns[0];
-    const townLevel = currentTown ? currentTown.level : 6;
-    const ranks = getConfig().adventurerRanks.filter(r => r.combatMin !== null && r.combatMin !== "");
-    const eligible = ranks.filter(r => (r.minTownLevel ?? 6) >= townLevel);
-    return eligible.length > 0 ? eligible : [ranks[0]];
-  }
-
-  // 依權重與當前城鎮等級隨機生成一位冒險者
-  function generateAdventurer(forcedRank = null, forcedSpecialty = null) {
-    let chosenRank = forcedRank ? getRankMeta(forcedRank) : null;
-
-    if (!chosenRank) {
-      const pool = getEligibleRanksForCurrentTown();
-      const totalWeight = pool.reduce((sum, r) => sum + r.weight, 0);
-      let roll = Math.random() * totalWeight;
-      for (const r of pool) {
-        roll -= r.weight;
-        if (roll <= 0) {
-          chosenRank = r;
-          break;
-        }
-      }
-      if (!chosenRank) chosenRank = pool[0];
+    if (!floorStats) {
+      return { combat, reliability, punctuality, completion };
     }
-
-    const specs = chosenRank.specialties;
-    const specialty = (forcedSpecialty && specs.includes(forcedSpecialty))
-      ? forcedSpecialty
-      : specs[randInt(0, specs.length - 1)];
-
-    const name = `${EPITHETS[randInt(0, EPITHETS.length - 1)]}・${FIRST_NAMES[randInt(0, FIRST_NAMES.length - 1)]}`;
-
     return {
-      uid: nextUid("adv"),
-      name,
-      rank: chosenRank.rank,
-      numericLevel: chosenRank.numericLevel,
-      specialty,
-      combat: randInt(chosenRank.combatMin, chosenRank.combatMax),
-      reliability: randInt(chosenRank.reliabilityMin, chosenRank.reliabilityMax),
-      punctuality: randInt(chosenRank.punctualityMin, chosenRank.punctualityMax),
-      completion: randInt(chosenRank.completionMin, chosenRank.completionMax),
-      shareRate: chosenRank.shareRate,
-      busyQuestId: null
+      combat: Math.max(floorStats.combat || 0, combat),
+      reliability: Math.max(floorStats.reliability || 0, reliability),
+      punctuality: Math.max(floorStats.punctuality || 0, punctuality),
+      completion: Math.max(floorStats.completion || 0, completion)
     };
   }
 
-  // 生成每日登門冒險者（等級依城鎮等級限制）
-  function generateDailyVisitors() {
-    const g = getConfig().global;
-    const cap = getVisitorCap(state.fame);
-    const min = Math.min(g.dailyVisitorMin, cap);
-    const count = randInt(min, cap);
-    const list = [];
-    for (let i = 0; i < count; i++) {
-      list.push(generateAdventurer());
+  function createAdventurer(rankStr, townLevel, usedNames = new Set(), existingFloor = null, exp = 0) {
+    const rCfg = getRankCfg(rankStr);
+    const stats = rollAdventurerStats(rankStr, existingFloor);
+    const specCount = rCfg.numericLevel >= 4 ? 3 : (rCfg.numericLevel >= 2 ? 2 : 1);
+    const pool = [...rCfg.specialties];
+    const specialties = [];
+    while (specialties.length < specCount && pool.length > 0) {
+      const idx = randInt(0, pool.length - 1);
+      specialties.push(pool.splice(idx, 1)[0]);
     }
-    return list;
+    return {
+      id: "ADV_" + Math.random().toString(36).slice(2, 9),
+      name: generateAdventurerName(usedNames),
+      rank: rCfg.rank,
+      combat: stats.combat,
+      reliability: stats.reliability,
+      punctuality: stats.punctuality,
+      completion: stats.completion,
+      shareRate: rCfg.shareRate,
+      specialties,
+      exp,
+      status: "AVAILABLE", // AVAILABLE | ON_QUEST | EXAM_QUEST
+      assignedQuestId: null,
+      inAddressBook: false
+    };
   }
 
-  // 生成布告欄名片清單（出現上限與主動登門上限一致，且等級依城鎮等級限制）
-  function generateBoardPool() {
-    const count = getBoardCap(state.fame);
-    const list = [];
-    for (let i = 0; i < count; i++) {
-      list.push(generateAdventurer());
-    }
-    return list;
+  function createQuestInstance(questTpl, day) {
+    const totalReward = questTpl.reward;
+    const deposit = Math.round(totalReward * CFG.global.depositRate);
+    const deadlineDays = questTpl.deadlineDays || 3;
+    const durationDays = questTpl.durationDays || 1;
+    const dispatchDeadlineDay = day + Math.max(0, deadlineDays - durationDays);
+
+    return {
+      instanceId: "QST_" + Math.random().toString(36).slice(2, 9),
+      templateId: questTpl.id,
+      isExam: false,
+      examTargetRank: null,
+      name: questTpl.name,
+      reqTownLevel: questTpl.reqTownLevel,
+      specialty: questTpl.specialty,
+      needCombat: questTpl.needCombat,
+      recCombat: questTpl.recCombat,
+      totalReward,
+      deposit,
+      prosperityGain: questTpl.prosperityGain,
+      fameGain: questTpl.fameGain,
+      desc: questTpl.desc,
+      dialogue: questTpl.dialogue,
+      reqGuildLevel: questTpl.reqGuildLevel,
+      reqAdvRank: questTpl.reqAdvRank,
+      deadlineDays,
+      durationDays,
+      acceptedDay: day,
+      dueDay: day + deadlineDays,
+      dispatchDeadlineDay,
+      status: "ACCEPTED", // ACCEPTED | ON_QUEST
+      assignedAdvId: null,
+      usedItemId: null,
+      dispatchedDay: null,
+      effectiveDurationDays: durationDays,
+      remainingDays: 0,
+      extraDelayDays: 0
+    };
   }
 
-  // 刷新今日委託板（同任務 ID 當天最多出現 1 次！）
-  function generateDailyQuests() {
-    const cfg = getConfig();
-    const currentTown = state.towns[state.currentTownId];
-    const maxGuildLv = getGuildLevelMeta(state.guildLevel).maxQuestLevel;
+  function createExamQuest(adv, day) {
+    const rCfg = getRankCfg(adv.rank);
+    const nextRank = getNextRankCfg(adv.rank);
+    const durationDays = rCfg.examDurationDays || 1;
+    const deadlineDays = durationDays + 1;
+    const totalReward = 0;
 
-    // 篩選符合「工會等級」與「城鎮等級（數字越小城鎮越繁華）」的任務
-    let eligible = cfg.quests.filter(q =>
-      q.reqGuildLevel <= maxGuildLv &&
-      q.reqTownLevel >= currentTown.level
+    return {
+      instanceId: "EXAM_" + Math.random().toString(36).slice(2, 9),
+      templateId: `EXAM_${adv.rank}_TO_${nextRank ? nextRank.rank : "S"}`,
+      isExam: true,
+      examTargetRank: nextRank ? nextRank.rank : adv.rank,
+      examAdvId: adv.id,
+      name: `【升階考試】${adv.name} 晉升 ${nextRank ? nextRank.rank : "S"} 級測驗`,
+      reqTownLevel: 6,
+      specialty: adv.specialties[0] || "魔物討伐",
+      needCombat: true,
+      recCombat: rCfg.examRecCombat || 25,
+      totalReward,
+      deposit: 0,
+      prosperityGain: 0,
+      fameGain: 5,
+      desc: `為聯絡簿成員 ${adv.name}（${adv.rank} 級）舉辦的正式升階考核。通過後晉升為 ${nextRank ? nextRank.rank : "S"} 級並保底提升能力值。`,
+      dialogue: `會長！我已經準備好接受 ${nextRank ? nextRank.rank : "S"} 級升階考試了，請交給我考核任務！`,
+      reqGuildLevel: 1,
+      reqAdvRank: adv.rank,
+      deadlineDays,
+      durationDays,
+      acceptedDay: day,
+      dueDay: day + deadlineDays,
+      dispatchDeadlineDay: day + Math.max(0, deadlineDays - durationDays),
+      status: "ACCEPTED",
+      assignedAdvId: null,
+      usedItemId: null,
+      dispatchedDay: null,
+      effectiveDurationDays: durationDays,
+      remainingDays: 0,
+      extraDelayDays: 0
+    };
+  }
+
+  function getAddressBookExpandCost(state) {
+    const expansions = state.addressBookExpansions || 0;
+    const raw = CFG.global.addressBookExpandBaseCost * Math.pow(CFG.global.addressBookExpandCostMult, expansions);
+    return Math.round(raw / 10) * 10;
+  }
+
+  function getVisitorLimit(state) {
+    const steps = Math.floor(state.fame / CFG.global.visitorFameStep);
+    const rawMax = CFG.global.dailyVisitorMaxBase + steps * CFG.global.visitorFameBonusPerStep;
+    return Math.max(CFG.global.dailyVisitorMinCap, rawMax);
+  }
+
+  function getDailyGuestTotalLimit(state) {
+    const steps = Math.floor(state.fame / CFG.global.visitorFameStep);
+    const bonus = Math.max(0, steps * CFG.global.visitorFameBonusPerStep);
+    return Math.max(CFG.global.dailyGuestMin, CFG.global.dailyGuestMaxBase + bonus);
+  }
+
+  function pickWeightedRank(townLevel, guildLevel) {
+    const eligible = CFG.adventurerRanks.filter(r => r.minTownLevel >= townLevel && r.numericLevel <= guildLevel + 1);
+    const pool = eligible.length > 0 ? eligible : CFG.adventurerRanks.filter(r => r.minTownLevel >= townLevel);
+    const candidates = pool.length > 0 ? pool : [CFG.adventurerRanks[0]];
+    const totalWeight = candidates.reduce((s, r) => s + r.weight, 0);
+    let roll = randInt(1, totalWeight);
+    for (const c of candidates) {
+      roll -= c.weight;
+      if (roll <= 0) return c.rank;
+    }
+    return candidates[0].rank;
+  }
+
+  function pickAvailableQuestTemplate(state, usedTodayIds) {
+    const town = getTownById(state.townId);
+    const gCfg = getGuildLevelCfg(state.guildLevel);
+    const candidates = CFG.quests.filter(q =>
+      q.reqTownLevel >= town.level &&
+      q.reqGuildLevel <= gCfg.maxQuestLevel &&
+      !usedTodayIds.has(q.id)
     );
-
-    if (eligible.length === 0) {
-      eligible = cfg.quests.filter(q => q.reqGuildLevel <= maxGuildLv);
+    if (candidates.length === 0) {
+      const fallback = CFG.quests.filter(q => q.reqTownLevel >= town.level);
+      return fallback.length > 0 ? pickRandom(fallback) : CFG.quests[0];
     }
-
-    // 依任務 ID 去重，確保同一天內同任務 ID 最多只出現 1 次
-    const uniqueMap = new Map();
-    shuffle(eligible).forEach(q => {
-      if (!uniqueMap.has(q.id)) {
-        uniqueMap.set(q.id, q);
-      }
-    });
-
-    const uniqueQuests = Array.from(uniqueMap.values());
-    const dailyCount = Math.min(uniqueQuests.length, 6);
-    return uniqueQuests.slice(0, dailyCount).map(q => ({
-      ...q,
-      status: "OPEN", // OPEN | ASSIGNED
-      assignedAdvUid: null
-    }));
+    return pickRandom(candidates);
   }
 
-  // 計算任務成功率與詳細拆解
-  function calculateSuccessRate(quest, adv) {
-    const g = getConfig().global;
-    const reqRankMeta = getRankMeta(quest.reqAdvRank || "F");
-    const reqLevel = reqRankMeta.numericLevel;
+  function buildDailyGuestQueue(state) {
+    const town = getTownById(state.townId);
+    const totalGuests = randInt(CFG.global.dailyGuestMin, getDailyGuestTotalLimit(state));
+    const usedNames = new Set([
+      ...state.availableAdventurers.map(a => a.name),
+      ...state.addressBook.map(a => a.name)
+    ]);
+    const usedQuestIds = new Set();
+    const queue = [];
 
-    // 1. 基礎達成率
-    const base = adv.completion;
-
-    // 2. 等級加成（相同 +20%，高於任務等級每高 1 級多加 +10%）
-    let rankBonus = 0;
-    let rankNote = "越級挑戰無加成";
-    const diff = adv.numericLevel - reqLevel;
-    if (diff === 0) {
-      rankBonus = Math.round(g.sameRankSuccessBonus * 100);
-      rankNote = `同級相符 +${rankBonus}%`;
-    } else if (diff > 0) {
-      rankBonus = Math.round((g.sameRankSuccessBonus + diff * g.higherRankSuccessBonusPerLevel) * 100);
-      rankNote = `高出 ${diff} 級 +${rankBonus}%`;
-    }
-
-    // 3. 專業吻合度
-    const profMatch = adv.specialty === quest.specialty;
-    const profBonus = profMatch ? 15 : -20;
-
-    // 4. 戰鬥力檢定（僅限需戰鬥任務）
-    let combatBonus = 0;
-    if (quest.needCombat) {
-      const cDiff = adv.combat - quest.recCombat;
-      if (cDiff >= 0) {
-        combatBonus = Math.min(15, Math.floor(cDiff * 0.5));
+    for (let i = 0; i < totalGuests; i++) {
+      const roll = Math.random();
+      if (roll < CFG.global.merchantChance && state.day >= 1) {
+        const shopPool = [...CFG.items].sort(() => Math.random() - 0.5).slice(0, 3);
+        queue.push({
+          id: "GUEST_" + Math.random().toString(36).slice(2, 9),
+          type: "MERCHANT",
+          name: "流浪行商·莫里斯",
+          greeting: "嘿，會長！跑商路上順便帶了幾樣實用玩意，要挑點路上應急用的補給品嗎？",
+          items: shopPool,
+          resolved: false
+        });
+      } else if (roll < CFG.global.merchantChance + 0.45) {
+        const tpl = pickAvailableQuestTemplate(state, usedQuestIds);
+        usedQuestIds.add(tpl.id);
+        queue.push({
+          id: "GUEST_" + Math.random().toString(36).slice(2, 9),
+          type: "CLIENT_QUEST",
+          name: `${tpl.specialty}委託人`,
+          greeting: tpl.dialogue,
+          questTemplate: tpl,
+          resolved: false
+        });
       } else {
-        combatBonus = Math.round(cDiff * 1.2);
+        const rankStr = pickWeightedRank(town.level, state.guildLevel);
+        const adv = createAdventurer(rankStr, town.level, usedNames);
+        usedNames.add(adv.name);
+        queue.push({
+          id: "GUEST_" + Math.random().toString(36).slice(2, 9),
+          type: "ADVENTURER",
+          name: adv.name,
+          greeting: `會長您好，我是 ${adv.rank} 級冒險者「${adv.name}」，請問今天有什麼合適的委託嗎？`,
+          adventurer: adv,
+          resolved: false
+        });
       }
     }
 
-    // 5. 可靠度微調（以 70 為基準）
-    const relBonus = Math.floor((adv.reliability - 70) * 0.25);
-
-    const rawTotal = base + rankBonus + profBonus + combatBonus + relBonus;
-    const finalRate = Math.max(5, Math.min(99, rawTotal));
-
-    return {
-      finalRate,
-      base,
-      rankBonus,
-      rankNote,
-      profMatch,
-      profBonus,
-      combatBonus,
-      relBonus
-    };
-  }
-
-  function addLog(text, type = "info") {
-    state.logs.unshift({
-      day: state.day,
-      text,
-      type
-    });
-    if (state.logs.length > 80) state.logs.pop();
-  }
-
-  function save() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {
-      console.warn("無法寫入 localStorage", e);
-    }
-  }
-
-  function load() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return false;
-      state = JSON.parse(raw);
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function initNewGame(customGuildName) {
-    const cfg = getConfig();
-    const g = cfg.global;
-    const name = (customGuildName && customGuildName.trim()) ? customGuildName.trim() : g.defaultGuildName;
-
-    const townsMap = {};
-    cfg.towns.forEach(t => {
-      townsMap[t.id] = {
-        ...t,
-        prosperity: t.initialProsperity
+    // Ensure at least 1 quest client and 1 adventurer per day so gameplay never stalls
+    if (!queue.some(g => g.type === "CLIENT_QUEST")) {
+      const tpl = pickAvailableQuestTemplate(state, usedQuestIds);
+      queue[0] = {
+        id: "GUEST_" + Math.random().toString(36).slice(2, 9),
+        type: "CLIENT_QUEST",
+        name: `${tpl.specialty}委託人`,
+        greeting: tpl.dialogue,
+        questTemplate: tpl,
+        resolved: false
       };
-    });
+    }
+    if (!queue.some(g => g.type === "ADVENTURER") && queue.length > 1) {
+      const rankStr = pickWeightedRank(town.level, state.guildLevel);
+      const adv = createAdventurer(rankStr, town.level, usedNames);
+      queue[1] = {
+        id: "GUEST_" + Math.random().toString(36).slice(2, 9),
+        type: "ADVENTURER",
+        name: adv.name,
+        greeting: `會長您好，我是 ${adv.rank} 級冒險者「${adv.name}」，想來看看工會今天的委託！`,
+        adventurer: adv,
+        resolved: false
+      };
+    }
 
-    state = {
-      guildName: name,
+    return queue;
+  }
+
+  function refreshBoardAdventurers(state) {
+    const town = getTownById(state.townId);
+    const limit = Math.min(CFG.global.boardDailyMaxBase + Math.floor(state.fame / 50), 5);
+    const usedNames = new Set([
+      ...state.availableAdventurers.map(a => a.name),
+      ...state.boardAdventurers.map(a => a.name),
+      ...state.addressBook.map(a => a.name)
+    ]);
+    const list = [];
+    for (let i = 0; i < limit; i++) {
+      const rankStr = pickWeightedRank(town.level, state.guildLevel);
+      const adv = createAdventurer(rankStr, town.level, usedNames);
+      usedNames.add(adv.name);
+      const fee = CFG.global.boardBaseContactFee * Math.pow(CFG.global.boardFeeMultiplierPerRank, getRankCfg(rankStr).numericLevel - 1);
+      list.push({ ...adv, contactFee: fee });
+    }
+    return list;
+  }
+
+  function createInitialState(guildName = CFG.global.defaultGuildName, showTutorialOnStart = true) {
+    const startTown = getTownById("T1");
+    const state = {
+      guildName: (guildName || CFG.global.defaultGuildName).trim(),
       day: 1,
-      gold: g.initialGold,
-      debt: g.initialDebt,
+      gold: CFG.global.initialGold,
+      debt: CFG.global.initialDebt,
       fame: 0,
       guildLevel: 1,
-      currentTownId: cfg.towns[0].id,
-      towns: townsMap,
-      dailyQuests: [],
-      visitors: [],
-      recruitedToday: [],
-      boardPool: [],
-      logs: [],
-      victoryAchieved: false
+      townId: startTown.id,
+      prosperity: startTown.initialProsperity,
+      inventory: {}, // { itemId: count }
+      examCards: {}, // { rankStr: count }
+      addressBook: [],
+      addressBookCap: CFG.global.addressBookInitialCap,
+      addressBookExpansions: 0,
+      pendingSummons: [], // { advId, arriveDay }
+      availableAdventurers: [],
+      boardAdventurers: [],
+      activeQuests: [], // ACCEPTED | ON_QUEST
+      guestQueue: [],
+      currentGuestIndex: 0,
+      lastDaySummary: null,
+      tutorialDone: !showTutorialOnStart,
+      tutorialStep: 0,
+      gameOver: false,
+      victory: false,
+      logs: []
     };
 
-    state.dailyQuests = generateDailyQuests();
-    state.visitors = generateDailyVisitors();
-    state.boardPool = generateBoardPool();
-    addLog(`「${state.guildName}」在${townsMap[state.currentTownId].name}正式掛牌開業！背負債務 ${g.initialDebt.toLocaleString()} G。`, "info");
-    save();
+    const initAdv = createAdventurer("F", startTown.level, new Set());
+    initAdv.name = "林阿哲";
+    initAdv.specialties = ["草藥採集", "市鎮雜務"];
+    state.availableAdventurers.push(initAdv);
+    state.boardAdventurers = refreshBoardAdventurers(state);
+    state.guestQueue = buildDailyGuestQueue(state);
+    addLog(state, `第 1 天開始！「${state.guildName}」於【${startTown.name}】正式開張，背負 ${state.debt.toLocaleString()} G 債務。`);
     return state;
   }
 
-  function renameGuild(newName) {
-    if (!newName || !newName.trim()) return false;
-    state.guildName = newName.trim();
-    addLog(`工會正式更名為「${state.guildName}」。`, "info");
-    save();
-    return true;
+  function addLog(state, msg) {
+    state.logs.unshift({ day: state.day, msg });
+    if (state.logs.length > 120) state.logs.length = 120;
   }
 
-  // 透過布告欄聯絡冒險者
-  function contactBoardAdventurer(advUid) {
-    const idx = state.boardPool.findIndex(a => a.uid === advUid);
-    if (idx === -1) return { ok: false, msg: "找不到該冒險者名片。" };
-    const adv = state.boardPool[idx];
-    const fee = getContactFee(adv.rank);
-    if (state.gold < fee) {
-      return { ok: false, msg: `資金不足！聯絡 ${adv.rank} 級冒險者需要 ${fee} G。` };
+  function calculateSuccessChance(adv, quest, itemId = null) {
+    const advRank = getRankCfg(adv.rank);
+    const reqRank = getRankCfg(quest.reqAdvRank);
+    let chance = adv.completion / 100;
+
+    const diff = advRank.numericLevel - reqRank.numericLevel;
+    if (diff === 0) chance += CFG.global.sameRankSuccessBonus;
+    else if (diff > 0) chance += CFG.global.sameRankSuccessBonus + diff * CFG.global.higherRankSuccessBonusPerLevel;
+    else chance += diff * 0.15;
+
+    if (!adv.specialties.includes(quest.specialty)) {
+      chance -= 0.15;
     }
-    state.gold -= fee;
-    state.boardPool.splice(idx, 1);
-    state.recruitedToday.push(adv);
-    addLog(`花費 ${fee} G 透過布告欄傳喚了 ${adv.rank} 級冒險者「${adv.name}」（${adv.specialty}）。`, "info");
-    save();
-    return { ok: true, adv };
+
+    let combatBonus = 0;
+    let successBonus = 0;
+    if (itemId) {
+      const item = getItemCfg(itemId);
+      if (item) {
+        if (item.effectType === "SUCCESS_BONUS") successBonus += item.effectValue;
+        if (item.effectType === "COMBAT_BONUS" && quest.needCombat) combatBonus += item.effectValue;
+      }
+    }
+
+    if (quest.needCombat && quest.recCombat > 0) {
+      const effCombat = adv.combat + combatBonus;
+      const ratio = effCombat / quest.recCombat;
+      if (ratio < 1) chance -= (1 - ratio) * 0.45;
+      else chance += Math.min((ratio - 1) * 0.15, 0.15);
+    }
+
+    chance += successBonus;
+    return Math.max(0.05, Math.min(0.99, chance));
   }
 
-  // 手動刷新布告欄
-  function refreshBoardPool() {
-    const cost = 20;
-    if (state.gold < cost) return { ok: false, msg: "資金不足（需要 20 G）。" };
-    state.gold -= cost;
-    state.boardPool = generateBoardPool();
-    addLog(`花費 ${cost} G 更新了工會布告欄的名片清單。`, "info");
-    save();
+  function getCurrentGuest(state) {
+    if (!state.guestQueue || state.currentGuestIndex >= state.guestQueue.length) return null;
+    return state.guestQueue[state.currentGuestIndex];
+  }
+
+  function advanceGuestQueue(state) {
+    state.currentGuestIndex += 1;
+  }
+
+  function acceptCurrentGuestQuest(state) {
+    const guest = getCurrentGuest(state);
+    if (!guest || guest.type !== "CLIENT_QUEST" || guest.resolved) {
+      return { ok: false, reason: "目前沒有可承接的委託客人" };
+    }
+    const gCfg = getGuildLevelCfg(state.guildLevel);
+    if (guest.questTemplate.reqGuildLevel > gCfg.maxQuestLevel) {
+      return { ok: false, reason: `工會等級不足（需 Lv.${guest.questTemplate.reqGuildLevel}）` };
+    }
+    const quest = createQuestInstance(guest.questTemplate, state.day);
+    state.activeQuests.push(quest);
+    state.gold += quest.deposit;
+    guest.resolved = true;
+    advanceGuestQueue(state);
+    addLog(state, `接下委託【${quest.name}】（期限 ${quest.deadlineDays} 天／工期 ${quest.durationDays} 天，第 ${quest.dispatchDeadlineDay} 天前需派發），先收訂金 +${quest.deposit} G。`);
+    return { ok: true, quest };
+  }
+
+  function recruitCurrentGuestAdventurer(state) {
+    const guest = getCurrentGuest(state);
+    if (!guest || guest.type !== "ADVENTURER" || guest.resolved) {
+      return { ok: false, reason: "目前沒有登門冒險者" };
+    }
+    const adv = { ...guest.adventurer, status: "AVAILABLE", assignedQuestId: null };
+    state.availableAdventurers.push(adv);
+    guest.resolved = true;
+    advanceGuestQueue(state);
+    addLog(state, `登門冒險者 ${adv.name}（${adv.rank} 級）加入今日待命名單。`);
+    return { ok: true, adventurer: adv };
+  }
+
+  function buyMerchantItem(state, itemId) {
+    const guest = getCurrentGuest(state);
+    if (!guest || guest.type !== "MERCHANT") return { ok: false, reason: "目前沒有行商在場" };
+    const item = getItemCfg(itemId);
+    if (!item) return { ok: false, reason: "找不到道具" };
+    if (state.gold < item.price) return { ok: false, reason: "金幣不足" };
+    state.gold -= item.price;
+    state.inventory[item.id] = (state.inventory[item.id] || 0) + 1;
+    addLog(state, `向流浪行商購入【${item.name}】x1（-${item.price} G）。`);
     return { ok: true };
   }
 
-  // 取得今日所有可派單的閒置冒險者
-  function getAvailableAdventurers() {
-    return [...state.visitors, ...state.recruitedToday].filter(a => !a.busyQuestId);
+  function dismissCurrentGuest(state) {
+    const guest = getCurrentGuest(state);
+    if (!guest) return;
+    guest.resolved = true;
+    advanceGuestQueue(state);
   }
 
-  // 接取委託並指派冒險者（立刻入帳 30% 訂金）
-  function assignQuest(questId, advUid) {
-    const quest = state.dailyQuests.find(q => q.id === questId);
-    if (!quest || quest.status !== "OPEN") {
-      return { ok: false, msg: "該委託無法承接。" };
-    }
-    const adv = [...state.visitors, ...state.recruitedToday].find(a => a.uid === advUid);
-    if (!adv || adv.busyQuestId) {
-      return { ok: false, msg: "該冒險者目前無法出勤。" };
-    }
-
-    const g = getConfig().global;
-    const deposit = Math.round(quest.reward * g.depositRate);
-    state.gold += deposit;
-    quest.status = "ASSIGNED";
-    quest.assignedAdvUid = adv.uid;
-    adv.busyQuestId = quest.id;
-
-    addLog(`承接委託【${quest.name}】，預收 30% 訂金 +${deposit} G，指派「${adv.name}」出發執行！`, "info");
-    save();
-    return { ok: true, deposit };
+  function hireBoardAdventurer(state, advId) {
+    const idx = state.boardAdventurers.findIndex(a => a.id === advId);
+    if (idx === -1) return { ok: false, reason: "布告欄中找不到該冒險者" };
+    const cand = state.boardAdventurers[idx];
+    if (state.gold < cand.contactFee) return { ok: false, reason: `聯絡費不足（需 ${cand.contactFee} G）` };
+    state.gold -= cand.contactFee;
+    state.boardAdventurers.splice(idx, 1);
+    const adv = {
+      id: cand.id,
+      name: cand.name,
+      rank: cand.rank,
+      combat: cand.combat,
+      reliability: cand.reliability,
+      punctuality: cand.punctuality,
+      completion: cand.completion,
+      shareRate: cand.shareRate,
+      specialties: cand.specialties,
+      exp: 0,
+      status: "AVAILABLE",
+      assignedQuestId: null,
+      inAddressBook: false
+    };
+    state.availableAdventurers.push(adv);
+    addLog(state, `支付 ${cand.contactFee} G 聯絡費，請來 ${adv.name}（${adv.rank} 級）前來工會待命。`);
+    return { ok: true, adventurer: adv };
   }
 
-  // 償還債務
-  function repayDebt(amount) {
-    if (state.debt <= 0) return { ok: false, msg: "目前已經沒有債務了！" };
-    const pay = amount === "ALL" ? Math.min(state.gold, state.debt) : Math.min(Number(amount), state.gold, state.debt);
-    if (pay <= 0) return { ok: false, msg: "可用資金不足以還款。" };
+  function dispatchQuest(state, questInstanceId, advId, itemId = null) {
+    const quest = state.activeQuests.find(q => q.instanceId === questInstanceId && q.status === "ACCEPTED");
+    if (!quest) return { ok: false, reason: "找不到可派發的委託" };
+    if (state.day > quest.dispatchDeadlineDay) {
+      return { ok: false, reason: `已超過派發截止日（第 ${quest.dispatchDeadlineDay} 天）` };
+    }
+    const adv = state.availableAdventurers.find(a => a.id === advId && a.status === "AVAILABLE");
+    if (!adv) return { ok: false, reason: "該冒險者目前無法出勤" };
 
+    let duration = quest.durationDays;
+    if (itemId) {
+      if ((state.inventory[itemId] || 0) <= 0) return { ok: false, reason: "道具庫存不足" };
+      const item = getItemCfg(itemId);
+      if (item && item.effectType === "REDUCE_DURATION") {
+        duration = Math.max(1, duration - Math.round(item.effectValue));
+      }
+      state.inventory[itemId] -= 1;
+    }
+
+    quest.status = "ON_QUEST";
+    quest.assignedAdvId = adv.id;
+    quest.usedItemId = itemId || null;
+    quest.dispatchedDay = state.day;
+    quest.effectiveDurationDays = duration;
+    quest.remainingDays = duration;
+    quest.extraDelayDays = 0;
+
+    adv.status = quest.isExam ? "EXAM_QUEST" : "ON_QUEST";
+    adv.assignedQuestId = quest.instanceId;
+
+    const itemName = itemId ? `（使用【${getItemCfg(itemId)?.name}】）` : "";
+    addLog(state, `指派 ${adv.name} 出發執行【${quest.name}】${itemName}，預計工期 ${duration} 天（原期限第 ${quest.dueDay} 天）。`);
+    return { ok: true };
+  }
+
+  function addToAddressBook(state, advId) {
+    const adv = state.availableAdventurers.find(a => a.id === advId) || state.addressBook.find(a => a.id === advId);
+    if (!adv) return { ok: false, reason: "找不到該冒險者" };
+    if (adv.inAddressBook || state.addressBook.some(a => a.id === adv.id)) {
+      return { ok: false, reason: "已在聯絡簿中" };
+    }
+    if (state.addressBook.length >= state.addressBookCap) {
+      return { ok: false, reason: `聯絡簿已滿（上限 ${state.addressBookCap} 人），請先擴充上限` };
+    }
+    adv.inAddressBook = true;
+    state.addressBook.push(adv);
+    addLog(state, `將 ${adv.name}（${adv.rank} 級）加入工會聯絡簿（${state.addressBook.length}/${state.addressBookCap}）。`);
+    return { ok: true };
+  }
+
+  function expandAddressBook(state) {
+    const cost = getAddressBookExpandCost(state);
+    if (state.gold < cost) return { ok: false, reason: `金幣不足（擴充需 ${cost} G）` };
+    state.gold -= cost;
+    state.addressBookExpansions = (state.addressBookExpansions || 0) + 1;
+    state.addressBookCap += CFG.global.addressBookExpandStep;
+    addLog(state, `花費 ${cost} G 擴充聯絡簿上限 +${CFG.global.addressBookExpandStep}（現上限 ${state.addressBookCap} 人）。`);
+    return { ok: true };
+  }
+
+  function summonFromAddressBook(state, advId) {
+    const entry = state.addressBook.find(a => a.id === advId);
+    if (!entry) return { ok: false, reason: "聯絡簿中無此人" };
+    if (state.availableAdventurers.some(a => a.id === advId)) {
+      return { ok: false, reason: `${entry.name} 目前已在待命名單中` };
+    }
+    if (state.pendingSummons.some(s => s.advId === advId)) {
+      return { ok: false, reason: `${entry.name} 已在聯絡途中` };
+    }
+    const arriveDay = state.day + CFG.global.addressBookSummonWaitDays;
+    state.pendingSummons.push({ advId, arriveDay });
+    addLog(state, `免費聯絡熟客 ${entry.name}，預計第 ${arriveDay} 天前來工會報到。`);
+    return { ok: true };
+  }
+
+  function buyExamCard(state, rankStr) {
+    const rCfg = getRankCfg(rankStr);
+    if (!rCfg.upgradeCardPrice || !getNextRankCfg(rankStr)) {
+      return { ok: false, reason: "該等級無法購買升階任務卡" };
+    }
+    if (state.gold < rCfg.upgradeCardPrice) {
+      return { ok: false, reason: `金幣不足（需 ${rCfg.upgradeCardPrice} G）` };
+    }
+    state.gold -= rCfg.upgradeCardPrice;
+    state.examCards[rankStr] = (state.examCards[rankStr] || 0) + 1;
+    addLog(state, `購買【${rankStr} 級升階任務卡】x1（-${rCfg.upgradeCardPrice} G），限用於 1 位 ${rankStr} 級冒險者。`);
+    return { ok: true };
+  }
+
+  function startExamForAdventurer(state, advId) {
+    const adv = state.addressBook.find(a => a.id === advId) || state.availableAdventurers.find(a => a.id === advId);
+    if (!adv) return { ok: false, reason: "找不到冒險者" };
+    if (adv.status !== "AVAILABLE") return { ok: false, reason: "冒險者目前無法參加考試" };
+    const rCfg = getRankCfg(adv.rank);
+    const nextRank = getNextRankCfg(adv.rank);
+    if (!nextRank || !rCfg.upgradeReqExp) return { ok: false, reason: "已達最高階或無升階設定" };
+    if ((adv.exp || 0) < rCfg.upgradeReqExp) {
+      return { ok: false, reason: `經驗值不足（需 ${rCfg.upgradeReqExp} EXP，目前 ${adv.exp || 0}）` };
+    }
+    if ((state.examCards[adv.rank] || 0) <= 0) {
+      return { ok: false, reason: `缺少【${adv.rank} 級升階任務卡】` };
+    }
+    if (!state.availableAdventurers.some(a => a.id === adv.id)) {
+      state.availableAdventurers.push(adv);
+    }
+
+    state.examCards[adv.rank] -= 1;
+    const examQuest = createExamQuest(adv, state.day);
+    state.activeQuests.push(examQuest);
+    addLog(state, `消耗 1 張【${adv.rank} 級升階任務卡】，為 ${adv.name} 建立升階考試委託【${examQuest.name}】（請前往派發）。`);
+    return { ok: true, examQuest };
+  }
+
+  function investTown(state) {
+    const town = getTownById(state.townId);
+    if (state.gold < town.investCost) return { ok: false, reason: `金幣不足（需 ${town.investCost} G）` };
+    state.gold -= town.investCost;
+    state.prosperity += town.investGain;
+    addLog(state, `向【${town.name}】投資 ${town.investCost} G，城鎮繁榮度 +${town.investGain}（現為 ${state.prosperity}）。`);
+    return { ok: true };
+  }
+
+  function moveTown(state, targetTownId) {
+    const target = getTownById(targetTownId);
+    if (!target || target.id === state.townId) return { ok: false, reason: "已在該城鎮" };
+    const cost = target.moveCost || 0;
+    if (state.gold < cost) return { ok: false, reason: `搬遷費不足（需 ${cost} G）` };
+    state.gold -= cost;
+    state.townId = target.id;
+    state.prosperity = target.initialProsperity;
+    state.boardAdventurers = refreshBoardAdventurers(state);
+    addLog(state, `花費 ${cost} G 搬遷至【${target.name}】（城鎮繁榮度重設為 ${target.initialProsperity}）。`);
+    return { ok: true };
+  }
+
+  function upgradeGuildLevel(state) {
+    const nextCfg = getGuildLevelCfg(state.guildLevel + 1);
+    if (!nextCfg || nextCfg.level <= state.guildLevel) return { ok: false, reason: "已達最高工會等級" };
+    if (state.fame < nextCfg.reqFame) return { ok: false, reason: `名聲不足（需 ${nextCfg.reqFame}）` };
+    if (state.gold < nextCfg.reqGold) return { ok: false, reason: `金幣不足（需 ${nextCfg.reqGold} G）` };
+    state.gold -= nextCfg.reqGold;
+    state.guildLevel = nextCfg.level;
+    addLog(state, `工會升級至 Lv.${nextCfg.level}【${nextCfg.title}】！`);
+    return { ok: true };
+  }
+
+  function payDebt(state, amount) {
+    const pay = Math.max(0, Math.min(Math.floor(amount), state.gold, state.debt));
+    if (pay <= 0) return { ok: false, reason: "無法還款" };
     state.gold -= pay;
     state.debt -= pay;
-    addLog(`向債權商會償還了 ${pay.toLocaleString()} G 債務，剩餘債務 ${state.debt.toLocaleString()} G。`, "success");
-    checkVictory();
-    save();
-    return { ok: true, pay };
+    addLog(state, `償還債務 ${pay} G，剩餘債務 ${state.debt.toLocaleString()} G。`);
+    if (state.debt <= 0) {
+      state.debt = 0;
+      addLog(state, `🎉 恭喜！工會已清償全部債務！`);
+    }
+    return { ok: true, paid: pay };
   }
 
-  // 升級工會等級
-  function upgradeGuildLevel() {
-    const nextLv = state.guildLevel + 1;
-    const meta = getConfig().guildLevels.find(g => g.level === nextLv);
-    if (!meta) return { ok: false, msg: "工會已達最高等級！" };
-    if (state.fame < meta.reqFame) return { ok: false, msg: `名聲不足（需要 ${meta.reqFame}）。` };
-    if (state.gold < meta.reqGold) return { ok: false, msg: `資金不足（需要 ${meta.reqGold.toLocaleString()} G）。` };
+  function endDay(state) {
+    if (state.gameOver) return { ok: false, reason: "遊戲已結束" };
 
-    state.gold -= meta.reqGold;
-    state.guildLevel = nextLv;
-    addLog(`🎉 工會正式晉升為 Lv.${nextLv}【${meta.title}】！解鎖更高階委託！`, "success");
-    checkVictory();
-    save();
-    return { ok: true, meta };
-  }
-
-  // 投資目前城鎮
-  function investCurrentTown() {
-    const town = state.towns[state.currentTownId];
-    if (state.gold < town.investCost) {
-      return { ok: false, msg: `資金不足（需要 ${town.investCost.toLocaleString()} G）。` };
-    }
-    state.gold -= town.investCost;
-    town.prosperity += town.investGain;
-    let levelUpMsg = "";
-    if (town.upgradeProsperity && town.prosperity >= town.upgradeProsperity && town.level > 1) {
-      town.level -= 1;
-      levelUpMsg = `！${town.name}繁榮度達標，城鎮等級提升至 Lv.${town.level}！`;
-    }
-    addLog(`投資「${town.name}」花費 ${town.investCost.toLocaleString()} G，繁榮度 +${town.investGain}${levelUpMsg}`, "success");
-    save();
-    return { ok: true };
-  }
-
-  // 搬遷至其他城鎮
-  function moveTown(targetTownId) {
-    if (targetTownId === state.currentTownId) return { ok: false, msg: "目前已在此城鎮。" };
-    const target = state.towns[targetTownId];
-    if (!target) return { ok: false, msg: "無效的城鎮。" };
-    if (state.gold < target.moveCost) {
-      return { ok: false, msg: `搬遷資金不足（需要 ${target.moveCost.toLocaleString()} G）。` };
-    }
-    state.gold -= target.moveCost;
-    state.currentTownId = targetTownId;
-    addLog(`🚚 工會正式搬遷至「${target.name}」（城鎮 Lv.${target.level}），花費 ${target.moveCost.toLocaleString()} G！`, "info");
-    save();
-    return { ok: true };
-  }
-
-  // 檢查是否達成世界第一目標
-  function checkVictory() {
-    if (state.victoryAchieved) return true;
-    const g = getConfig().global;
-    const maxGuildLv = getConfig().guildLevels[getConfig().guildLevels.length - 1].level;
-    if (state.debt <= 0 && state.guildLevel >= maxGuildLv && state.fame > g.rivalTargetFame) {
-      state.victoryAchieved = true;
-      addLog(`👑 歷史性的一刻！「${state.guildName}」還清所有債務、晉升傳說殿堂工會，並以 ${state.fame} 名聲正式超越「${g.rivalGuildName}」，成為世界第一冒險工會！`, "success");
-      return true;
-    }
-    return false;
-  }
-
-  // 結束今日並結算所有任務與利息
-  function endDayAndSettle() {
-    const g = getConfig().global;
-    const town = state.towns[state.currentTownId];
-    const allAdvs = [...state.visitors, ...state.recruitedToday];
-    const assignedQuests = state.dailyQuests.filter(q => q.status === "ASSIGNED");
-
-    const reportLines = [];
-    let netGoldChange = 0;
-    let netFameChange = 0;
-
-    // 1. 結算已指派的委託
-    assignedQuests.forEach(q => {
-      const adv = allAdvs.find(a => a.uid === q.assignedAdvUid);
-      if (!adv) return;
-
-      const calc = calculateSuccessRate(q, adv);
-      const roll = Math.random() * 100;
-      const isSuccess = roll < calc.finalRate;
-
-      if (isSuccess) {
-        // 準時率檢定
-        const onTime = (Math.random() * 100) < adv.punctuality;
-        const deposit = Math.round(q.reward * g.depositRate);
-        const balance = q.reward - deposit; // 剩餘 70% 尾款
-        const advCut = Math.round(q.reward * adv.shareRate); // 冒險者抽成
-        const guildNetTail = balance - advCut;
-
-        const fameGain = onTime ? q.fameGain : Math.max(1, Math.floor(q.fameGain * 0.5));
-        const prospGain = onTime ? q.prosperityGain : Math.max(1, Math.floor(q.prosperityGain * 0.5));
-
-        state.gold += guildNetTail;
-        state.fame += fameGain;
-        town.prosperity += prospGain;
-        netGoldChange += guildNetTail;
-        netFameChange += fameGain;
-
-        const timeNote = onTime ? "準時完成" : "略微超時（名聲與繁榮減半）";
-        const msg = `✅【${q.name}】成功（${timeNote}）｜尾款 +${balance} G，扣除 ${adv.name} 抽成 -${advCut} G，淨入帳 ${guildNetTail >= 0 ? "+" : ""}${guildNetTail} G，名聲 +${fameGain}，繁榮 +${prospGain}`;
-        reportLines.push({ type: "success", text: msg });
-        addLog(msg, "success");
-      } else {
-        // 任務失敗：賠償總報酬 50%（因已預收 30% 訂金，結算時直接扣除 50% 報酬，合計淨虧 20%）
-        const penalty = Math.round(q.reward * g.penaltyRate);
-        const fameLoss = Math.max(2, Math.round(q.fameGain * 0.8));
-        state.gold -= penalty;
-        state.fame = Math.max(0, state.fame - fameLoss);
-        netGoldChange -= penalty;
-        netFameChange -= fameLoss;
-
-        const msg = `❌【${q.name}】失敗（${adv.name} 失手）｜依約賠償 50% 違約金 -${penalty} G（含訂金淨虧 ${Math.round(q.reward * (g.penaltyRate - g.depositRate))} G），名聲 -${fameLoss}`;
-        reportLines.push({ type: "fail", text: msg });
-        addLog(msg, "fail");
-      }
-    });
-
-    if (assignedQuests.length === 0) {
-      reportLines.push({ type: "info", text: "今日沒有承接任何委託，工會平靜地度過了一天。" });
-    }
-
-    // 2. 檢查城鎮是否因委託繁榮度達標而升級
-    if (town.upgradeProsperity && town.prosperity >= town.upgradeProsperity && town.level > 1) {
-      town.level -= 1;
-      const upMsg = `🏙️「${town.name}」繁榮度達到 ${town.prosperity}，城鎮等級提升至 Lv.${town.level}！`;
-      reportLines.push({ type: "success", text: upMsg });
-      addLog(upMsg, "success");
-    }
-
-    // 3. 債務每日利息結算
-    let interest = 0;
-    if (state.debt > 0) {
-      interest = Math.ceil(state.debt * g.dailyInterestRate);
-      state.debt += interest;
-      const debtMsg = `📉 債務每日利息（${(g.dailyInterestRate * 100).toFixed(1)}%）：+${interest.toLocaleString()} G，目前總債務 ${state.debt.toLocaleString()} G。`;
-      reportLines.push({ type: "fail", text: debtMsg });
-      addLog(debtMsg, "info");
-    }
-
-    // 4. 推進至隔日並刷新每日委託、登門客與布告欄
-    const settledDay = state.day;
-    state.day += 1;
-    state.recruitedToday = [];
-    state.visitors = generateDailyVisitors();
-    state.boardPool = generateBoardPool();
-    state.dailyQuests = generateDailyQuests();
-
-    const justWon = checkVictory();
-    save();
-
-    return {
-      settledDay,
-      newDay: state.day,
-      reportLines,
-      netGoldChange,
-      netFameChange,
-      interest,
-      justWon
+    const finishedDay = state.day;
+    const report = {
+      day: finishedDay,
+      completedQuests: [],
+      failedQuests: [],
+      breachedQuests: [],
+      eligibleForAddressBook: [],
+      interestAdded: 0,
+      netGoldChange: 0
     };
+    const startGold = state.gold;
+
+    // 1. Check undispatched quests past dispatchDeadlineDay -> breach of contract
+    const remainingActive = [];
+    for (const q of state.activeQuests) {
+      if (q.status === "ACCEPTED" && finishedDay >= q.dispatchDeadlineDay) {
+        const penalty = Math.round(q.totalReward * CFG.global.penaltyRate);
+        const fameLoss = Math.max(2, Math.round(q.fameGain * 0.5));
+        state.gold -= penalty;
+        state.fame -= fameLoss;
+        report.breachedQuests.push({
+          name: q.name,
+          penalty,
+          fameLoss,
+          reason: `第 ${q.dispatchDeadlineDay} 天結束前未派發，判定違約`
+        });
+        addLog(state, `【違約】委託【${q.name}】逾派發截止日未指派人手，賠償 ${penalty} G、名聲 -${fameLoss}。`);
+      } else {
+        remainingActive.push(q);
+      }
+    }
+
+    // 2. Advance ON_QUEST tasks & check punctuality delay
+    const nextActive = [];
+    for (const q of remainingActive) {
+      if (q.status !== "ON_QUEST") {
+        nextActive.push(q);
+        continue;
+      }
+      const adv = state.availableAdventurers.find(a => a.id === q.assignedAdvId) ||
+                  state.addressBook.find(a => a.id === q.assignedAdvId);
+
+      // Punctuality check when reaching final day of current schedule
+      if (q.remainingDays <= 1) {
+        let guaranteeOntime = false;
+        if (q.usedItemId) {
+          const usedItem = getItemCfg(q.usedItemId);
+          if (usedItem && usedItem.effectType === "GUARANTEE_ONTIME") guaranteeOntime = true;
+        }
+        const pChance = guaranteeOntime ? 1 : ((adv ? adv.punctuality : 80) / 100);
+        if (Math.random() > pChance && q.extraDelayDays < 3) {
+          q.extraDelayDays += 1;
+          q.remainingDays = 1;
+          nextActive.push(q);
+          addLog(state, `【拖延】${adv ? adv.name : "冒險者"} 執行【${q.name}】時延遲 1 天，預計明日完成。`);
+          continue;
+        }
+      } else {
+        q.remainingDays -= 1;
+        nextActive.push(q);
+        continue;
+      }
+
+      // Quest finishes today
+      const finishDay = finishedDay;
+      const lateDays = Math.max(0, finishDay - q.dueDay);
+      const isLate = lateDays > 0;
+      const chance = adv ? calculateSuccessChance(adv, q, q.usedItemId) : 0.7;
+      const success = Math.random() <= chance;
+
+      if (adv) {
+        adv.status = "AVAILABLE";
+        adv.assignedQuestId = null;
+      }
+
+      if (q.isExam) {
+        if (success && adv) {
+          const oldRank = adv.rank;
+          const nextRankCfg = getNextRankCfg(oldRank);
+          const floorStats = {
+            combat: adv.combat,
+            reliability: adv.reliability,
+            punctuality: adv.punctuality,
+            completion: adv.completion
+          };
+          if (nextRankCfg) {
+            adv.rank = nextRankCfg.rank;
+            adv.shareRate = nextRankCfg.shareRate;
+            const upgraded = rollAdventurerStats(nextRankCfg.rank, floorStats);
+            adv.combat = upgraded.combat;
+            adv.reliability = upgraded.reliability;
+            adv.punctuality = upgraded.punctuality;
+            adv.completion = upgraded.completion;
+            adv.exp = 0;
+            addLog(state, `🎓【升階成功】${adv.name} 通過考試，由 ${oldRank} 級晉升為 ${nextRankCfg.rank} 級（戰力 ${adv.combat}／可靠 ${adv.reliability}%／準時 ${adv.punctuality}%／達成 ${adv.completion}%）！`);
+          }
+          report.completedQuests.push({
+            name: q.name,
+            isLate,
+            lateDays,
+            payout: 0,
+            fameGain: q.fameGain,
+            prosperityGain: 0,
+            advName: adv.name
+          });
+        } else {
+          const penalty = Math.round(CFG.global.initialGold * 0.1);
+          state.gold = Math.max(0, state.gold - penalty);
+          report.failedQuests.push({
+            name: q.name,
+            penalty,
+            advName: adv ? adv.name : "冒險者"
+          });
+          addLog(state, `【考試未通過】${adv ? adv.name : "冒險者"} 升階測驗失利，任務卡已消耗，可重新購買任務卡再挑戰。`);
+        }
+        continue;
+      }
+
+      if (success) {
+        const remainingPool = Math.max(0, q.totalReward - q.deposit);
+        const lateDeductionRate = isLate ? Math.min(1, lateDays * CFG.global.latePenaltyRatePerDay) : 0;
+        const afterLateReward = Math.max(0, Math.round(remainingPool * (1 - lateDeductionRate)));
+        const advShare = adv ? Math.round(afterLateReward * adv.shareRate) : 0;
+        const guildPayout = Math.max(0, afterLateReward - advShare);
+
+        state.gold += guildPayout;
+
+        let fameEarned = 0;
+        if (!isLate) {
+          let mult = 1;
+          if (q.usedItemId) {
+            const usedItem = getItemCfg(q.usedItemId);
+            if (usedItem && usedItem.effectType === "FAME_MULTIPLIER") mult = usedItem.effectValue;
+          }
+          fameEarned = Math.round(q.fameGain * mult);
+          state.fame += fameEarned;
+        }
+
+        const prosperityEarned = q.prosperityGain || 0;
+        state.prosperity += prosperityEarned;
+
+        if (adv && (adv.inAddressBook || state.addressBook.some(a => a.id === adv.id))) {
+          const bookAdv = state.addressBook.find(a => a.id === adv.id) || adv;
+          const levelMult = 1 + (q.reqGuildLevel - 1) * 0.35;
+          const expGain = Math.round(CFG.global.baseQuestExp * levelMult * (isLate ? 0.5 : 1));
+          bookAdv.exp = (bookAdv.exp || 0) + expGain;
+          adv.exp = bookAdv.exp;
+        }
+
+        if (adv && !adv.inAddressBook && !state.addressBook.some(a => a.id === adv.id)) {
+          report.eligibleForAddressBook.push(adv);
+        }
+
+        report.completedQuests.push({
+          name: q.name,
+          isLate,
+          lateDays,
+          payout: guildPayout,
+          advShare,
+          fameGain: fameEarned,
+          prosperityGain: prosperityEarned,
+          advName: adv ? adv.name : "冒險者"
+        });
+
+        addLog(
+          state,
+          `【${isLate ? "遲到完成" : "準時完成"}】${adv ? adv.name : "冒險者"} 完成【${q.name}】，工會實收 +${guildPayout} G（冒險者分潤 ${advShare} G），名聲 +${fameEarned}，繁榮 +${prosperityEarned}。`
+        );
+      } else {
+        const penalty = Math.round(q.totalReward * CFG.global.penaltyRate);
+        const fameLoss = Math.max(2, Math.round(q.fameGain * 0.5));
+        state.gold -= penalty;
+        state.fame -= fameLoss;
+        report.failedQuests.push({
+          name: q.name,
+          penalty,
+          fameLoss,
+          advName: adv ? adv.name : "冒險者"
+        });
+        addLog(state, `【任務失敗】${adv ? adv.name : "冒險者"} 執行【${q.name}】失敗，賠償 ${penalty} G、名聲 -${fameLoss}。`);
+      }
+    }
+
+    state.activeQuests = nextActive;
+
+    // 3. Daily debt interest
+    if (state.debt > 0) {
+      const interest = Math.ceil(state.debt * CFG.global.dailyInterestRate);
+      state.debt += interest;
+      report.interestAdded = interest;
+      addLog(state, `今日未還債務利息 +${interest} G（目前總債務 ${state.debt.toLocaleString()} G）。`);
+    }
+
+    // 4. Advance to next day & arrive pending summons
+    state.day += 1;
+    const stillWaiting = [];
+    for (const s of state.pendingSummons) {
+      if (s.arriveDay <= state.day) {
+        const bookAdv = state.addressBook.find(a => a.id === s.advId);
+        if (bookAdv && !state.availableAdventurers.some(a => a.id === bookAdv.id)) {
+          bookAdv.status = "AVAILABLE";
+          bookAdv.assignedQuestId = null;
+          state.availableAdventurers.push(bookAdv);
+          addLog(state, `聯絡簿熟客 ${bookAdv.name}（${bookAdv.rank} 級）已抵達工會待命！`);
+        }
+      } else {
+        stillWaiting.push(s);
+      }
+    }
+    state.pendingSummons = stillWaiting;
+
+    // Clean non-book available adventurers from previous day's walk-ins so roster stays fresh
+    state.availableAdventurers = state.availableAdventurers.filter(a => a.status !== "AVAILABLE" || a.inAddressBook);
+
+    // Refresh board & guest queue for new day
+    state.boardAdventurers = refreshBoardAdventurers(state);
+    state.guestQueue = buildDailyGuestQueue(state);
+    state.currentGuestIndex = 0;
+
+    report.netGoldChange = state.gold - startGold;
+    state.lastDaySummary = report;
+
+    // 5. Check victory & bankruptcy
+    const maxGuildLv = CFG.guildLevels[CFG.guildLevels.length - 1].level;
+    if (state.debt <= 0 && state.guildLevel >= maxGuildLv && state.fame > CFG.global.rivalTargetFame) {
+      state.victory = true;
+      addLog(state, `🏆 傳說達成！${state.guildName} 還清債務、升至 Lv.${maxGuildLv} 且名聲超越 ${CFG.global.rivalGuildName}（${CFG.global.rivalTargetFame}）！`);
+    } else if (state.gold < -1000) {
+      state.gameOver = true;
+      addLog(state, `💀 工會資金嚴重赤字（${state.gold} G），無法繼續營運。`);
+    }
+
+    saveGame(state);
+    return { ok: true, report };
   }
 
-  function clearLogs() {
-    state.logs = [];
-    save();
+  function saveGame(state) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      // ignore storage quota errors
+    }
   }
 
-  // 支援從發佈成 CSV 的 Google 試算表動態覆蓋數值
-  async function syncFromCsvUrls(urls) {
-    // 預留擴充接口：可傳入全域設定 / 任務庫 CSV 網址進行解析
-    console.info("CSV 同步接口就緒", urls);
+  function loadGame() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (e) {
+      return null;
+    }
   }
 
-  return {
-    getState: () => state,
-    getConfig,
-    getRankMeta,
-    getGuildLevelMeta,
-    getTownMeta,
-    getVisitorCap,
-    getBoardCap,
-    getContactFee,
-    getAvailableAdventurers,
-    calculateSuccessRate,
-    load,
-    save,
-    initNewGame,
-    renameGuild,
-    contactBoardAdventurer,
-    refreshBoardPool,
-    assignQuest,
-    repayDebt,
-    upgradeGuildLevel,
-    investCurrentTown,
+  function clearSave() {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  window.GameEngine = {
+    CFG,
+    getTownById,
+    getGuildLevelCfg,
+    getRankCfg,
+    getNextRankCfg,
+    getItemCfg,
+    getAddressBookExpandCost,
+    getVisitorLimit,
+    createInitialState,
+    calculateSuccessChance,
+    getCurrentGuest,
+    acceptCurrentGuestQuest,
+    recruitCurrentGuestAdventurer,
+    buyMerchantItem,
+    dismissCurrentGuest,
+    hireBoardAdventurer,
+    dispatchQuest,
+    addToAddressBook,
+    expandAddressBook,
+    summonFromAddressBook,
+    buyExamCard,
+    startExamForAdventurer,
+    investTown,
     moveTown,
-    endDayAndSettle,
-    clearLogs,
-    syncFromCsvUrls
+    upgradeGuildLevel,
+    payDebt,
+    endDay,
+    saveGame,
+    loadGame,
+    clearSave
   };
 })();
