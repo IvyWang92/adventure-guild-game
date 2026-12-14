@@ -1,7 +1,7 @@
 /**
  * 【介面橋接層】
  * 沿用原本的 CSS class（quest-card / adv-card / assign-option / tag-rank 等）與 data-bind 結構，
- * 並整合：深空當鋪式櫃檯迎客、雙時間軸委託派發、補給道具、聯絡簿與升階考試、新手操作教學。
+ * 並整合：櫃檯迎客、雙時間軸委託派發、補給道具、聯絡簿與升階考試、新手操作教學。
  */
 (function () {
   const E = window.GameEngine;
